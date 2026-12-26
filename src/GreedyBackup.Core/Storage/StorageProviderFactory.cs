@@ -19,15 +19,107 @@ public sealed class StorageProviderFactory
 
     public IStorageProvider Create(JobDto job, StorageTargetDto target)
     {
+        var retry = Math.Max(1, target.RetryCount);
+        var password = GetPassword(job, target);
+
         return target.Kind switch
         {
             StorageKind.LocalFolder => new LocalFolderStorageProvider(
                 target.Location,
-                retryCount: Math.Max(1, target.RetryCount),
+                retryCount: retry,
                 throttleKbps: target.ThrottleKbps),
-            _ => throw new NotSupportedException(
-                $"Storage kind {target.Kind} is not implemented yet (stage 5)."),
+
+            StorageKind.Smb => CreateSmb(target, password, retry),
+
+            StorageKind.WebDav => new WebDavStorageProvider(
+                target.Location,
+                username: target.Username,
+                password: password,
+                allowSelfSignedCertificate: target.AllowSelfSignedCertificate,
+                certificateThumbprint: target.CertificateThumbprint,
+                timeoutSeconds: target.TimeoutSeconds,
+                retryCount: retry,
+                throttleKbps: target.ThrottleKbps),
+
+            StorageKind.Ftp => new FtpStorageProvider(
+                NormalizeFtpUrl(target.Location, useSsl: false),
+                username: target.Username,
+                password: password,
+                useSsl: false,
+                usePassive: target.UsePassiveMode,
+                timeoutSeconds: target.TimeoutSeconds,
+                retryCount: retry,
+                throttleKbps: target.ThrottleKbps),
+
+            StorageKind.Ftps => new FtpStorageProvider(
+                NormalizeFtpUrl(target.Location, useSsl: true),
+                username: target.Username,
+                password: password,
+                useSsl: true,
+                usePassive: target.UsePassiveMode,
+                allowSelfSignedCertificate: target.AllowSelfSignedCertificate,
+                certificateThumbprint: target.CertificateThumbprint,
+                timeoutSeconds: target.TimeoutSeconds,
+                retryCount: retry,
+                throttleKbps: target.ThrottleKbps),
+
+            _ => throw new NotSupportedException($"Storage kind {target.Kind} is not supported."),
         };
+    }
+
+    private static IStorageProvider CreateSmb(StorageTargetDto target, string? password, int retry)
+    {
+        var location = NormalizeUnc(target.Location);
+        if (string.IsNullOrWhiteSpace(target.Username))
+        {
+            // The service account itself has access to the share.
+            return new FileSystemStorageProvider(location, retryCount: retry, throttleKbps: target.ThrottleKbps);
+        }
+
+        return new SmbStorageProvider(
+            location,
+            domain: target.Domain,
+            username: target.Username,
+            password: password,
+            retryCount: retry,
+            throttleKbps: target.ThrottleKbps);
+    }
+
+    /// <summary>Accepts "\\server\share\path" and "//server/share/path".</summary>
+    public static string NormalizeUnc(string location)
+    {
+        var value = location.Trim().Replace('/', '\\');
+        if (value.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            return value;
+        }
+        throw new ArgumentException($"SMB location must be a UNC path (\\\\server\\share): {location}");
+    }
+
+    /// <summary>Forces the ftp:// or ftps:// scheme according to the selected storage kind.</summary>
+    public static string NormalizeFtpUrl(string location, bool useSsl)
+    {
+        var value = location.Trim();
+        if (!value.Contains("://", StringComparison.Ordinal))
+        {
+            value = "ftp://" + value;
+        }
+
+        var uri = new Uri(value);
+        var port = uri.Port;
+        // Keep a non-standard port (e.g. 2121); default FTP/FTPS ports are omitted.
+        var keepPort = port != 21 && port != 990 && port != -1;
+        var builder = new UriBuilder(uri)
+        {
+            Scheme = useSsl ? "ftps" : "ftp",
+            Port = keepPort ? port : -1,
+        };
+        var result = builder.Uri.AbsoluteUri;
+        if (!result.EndsWith('/'))
+        {
+            result += "/";
+        }
+        return result;
     }
 
     public string? GetPassword(JobDto job, StorageTargetDto target)

@@ -1,5 +1,6 @@
 using GreedyBackup.Contracts;
 using GreedyBackup.Contracts.Dto;
+using GreedyBackup.Core;
 using GreedyBackup.Core.Archivers;
 using GreedyBackup.Core.Data;
 using GreedyBackup.Core.Security;
@@ -124,25 +125,73 @@ public sealed class BackupServiceApi : IBackupServiceApi
         {
             throw new ServiceException("This backup point has no archive to verify.");
         }
-
-        var target = job.Targets.FirstOrDefault(t => t.Kind == StorageKind.LocalFolder)
-                     ?? throw new ServiceException("Archive verification is currently supported for local folder targets only.");
-
-        using var storage = _storageFactory.Create(job, target);
-        var local = (LocalFolderStorageProvider)storage;
-        var archivePath = Path.Combine(local.Root, point.ArchiveKey.Replace('/', Path.DirectorySeparatorChar));
-        if (!File.Exists(archivePath))
+        if (job.Targets.Count == 0)
         {
-            throw new ServiceException($"Archive not found: {archivePath}");
+            throw new ServiceException("The job has no storage targets.");
         }
 
         var password = _storageFactory.GetArchivePassword(job.Id);
+        Exception? lastError = null;
+
+        foreach (var target in job.Targets)
+        {
+            try
+            {
+                using var storage = _storageFactory.Create(job, target);
+                if (storage is FileSystemStorageProvider fileSystem)
+                {
+                    var archivePath = Path.Combine(fileSystem.Root, point.ArchiveKey.Replace('/', Path.DirectorySeparatorChar));
+                    if (!File.Exists(archivePath))
+                    {
+                        throw new ServiceException($"Archive not found: {archivePath}");
+                    }
+                    await VerifyFileAsync(archivePath, password, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    // Remote storage: download the first volume to a temporary file and test it there.
+                    var temp = Path.Combine(AppPaths.WorkDirectory, $"verify_{point.Id}.7z");
+                    try
+                    {
+                        await storage.DownloadAsync(point.ArchiveKey, temp, null, ct).ConfigureAwait(false);
+                        await VerifyFileAsync(temp, password, ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        try
+                        {
+                            if (File.Exists(temp))
+                            {
+                                File.Delete(temp);
+                            }
+                        }
+                        catch
+                        {
+                            // Best effort cleanup.
+                        }
+                    }
+                }
+
+                Log.Information("Archive of point {PointId} verified successfully on target '{Target}'.", backupPointId, target.Name);
+                return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                lastError = ex;
+                Log.Warning(ex, "Verification of point {PointId} failed on target '{Target}'.", backupPointId, target.Name);
+            }
+        }
+
+        throw new ServiceException($"Archive verification failed on all targets: {lastError?.Message}");
+    }
+
+    private async Task VerifyFileAsync(string archivePath, string? password, CancellationToken ct)
+    {
         var result = await _archiver.TestAsync(archivePath, password, _sevenZipPath, ct).ConfigureAwait(false);
         if (!result.Success)
         {
             throw new ServiceException($"Archive verification failed: {result.Message}");
         }
-        Log.Information("Archive of point {PointId} verified successfully.", backupPointId);
     }
 
     public Task<IReadOnlyList<LogEntryDto>> GetLogsAsync(int skip, int take, string? level, string? jobId, CancellationToken ct = default)

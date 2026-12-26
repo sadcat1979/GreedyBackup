@@ -30,12 +30,82 @@ public sealed class JobRunnerIntegrationTests : IDisposable
 
     public void Dispose() => _temp.Dispose();
 
-    private JobRunner CreateRunner(JobStatusRegistry statuses)
+    private JobRunner CreateRunner(JobStatusRegistry statuses, StorageProviderFactory? factory = null)
     {
         var secrets = new SecretStore(_db);
-        var factory = new StorageProviderFactory(secrets);
+        factory ??= new StorageProviderFactory(secrets);
         var snapshots = new SnapshotManager(new StubSnapshotProvider { Factory = _ => new StubSnapshotSet() });
         return new JobRunner(_db, snapshots, new SevenZipArchiver(), factory, statuses, _sevenZip!);
+    }
+
+    [Fact]
+    public async Task Backup_is_uploaded_to_every_target_and_retention_cleans_all_of_them()
+    {
+        if (_sevenZip is null) return;
+
+        using var webDav = new FakeWebDavServer();
+        var source = _temp.Combine("source");
+        Directory.CreateDirectory(source);
+        File.WriteAllText(Path.Combine(source, "a.txt"), "alpha");
+        var localTarget = _temp.Combine("target");
+
+        var job = new JobDto
+        {
+            Name = "MultiTarget",
+            Type = BackupType.Full,
+            VssMode = VssMode.Never,
+            KeepChains = 1,
+            Sources = { source },
+            Targets =
+            {
+                new StorageTargetDto { Name = "Local", Kind = StorageKind.LocalFolder, Location = localTarget },
+                new StorageTargetDto { Name = "WebDAV", Kind = StorageKind.WebDav, Location = webDav.BaseUrl },
+            },
+        };
+        _jobs.Upsert(job);
+
+        var runner = CreateRunner(new JobStatusRegistry());
+        Assert.Equal(JobRunState.Completed, await runner.RunAsync(job.Id, CancellationToken.None));
+
+        var first = _points.GetByJob(job.Id).Single();
+        var localArchive = Path.Combine(localTarget, first.ArchiveKey!.Replace('/', Path.DirectorySeparatorChar));
+        Assert.True(File.Exists(localArchive), "Local target must contain the archive.");
+        Assert.Contains(webDav.Files.Keys, k => k.EndsWith(Path.GetFileName(first.ArchiveKey), StringComparison.OrdinalIgnoreCase));
+
+        // Second run triggers retention of the first chain on every target.
+        Assert.Equal(JobRunState.Completed, await runner.RunAsync(job.Id, CancellationToken.None));
+        var remaining = _points.GetByJob(job.Id).Single();
+        Assert.NotEqual(first.Id, remaining.Id);
+        Assert.False(File.Exists(localArchive), "Old archive must be removed from the local target.");
+        Assert.DoesNotContain(webDav.Files.Keys, k => k.Contains(Path.GetFileName(first.ArchiveKey), StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task Backup_uploaded_to_ftp_target()
+    {
+        if (_sevenZip is null) return;
+
+        using var ftp = new FakeFtpServer();
+        var source = _temp.Combine("source");
+        Directory.CreateDirectory(source);
+        File.WriteAllText(Path.Combine(source, "a.txt"), "alpha");
+
+        var job = new JobDto
+        {
+            Name = "FtpTarget",
+            Type = BackupType.Full,
+            VssMode = VssMode.Never,
+            Sources = { source },
+            Targets = { new StorageTargetDto { Name = "FTP", Kind = StorageKind.Ftp, Location = ftp.BaseUrl } },
+        };
+        _jobs.Upsert(job);
+
+        var runner = CreateRunner(new JobStatusRegistry());
+        var state = await runner.RunAsync(job.Id, CancellationToken.None);
+        var point = _points.GetByJob(job.Id).Single();
+        Assert.True(state == JobRunState.Completed, point.Error + " | " + string.Join(" | ", ftp.Commands));
+        Assert.NotNull(point.ArchiveKey);
+        Assert.Contains(ftp.Files.Keys, k => k.EndsWith(Path.GetFileName(point.ArchiveKey), StringComparison.OrdinalIgnoreCase));
     }
 
     private JobDto CreateJob(string sourceDir, string targetDir, int volumeSizeMb = 0, int keepChains = 0)

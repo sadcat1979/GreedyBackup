@@ -26,9 +26,26 @@ dotnet test tests/GreedyBackup.Tests/GreedyBackup.Tests.csproj
 - [x] Этап 2. Архиватор 7-Zip: создание/проверка архивов, пароль через stdin, разбиение `-v`, прогресс
 - [x] Этап 3. VSS: AlphaVSS (основной), WMI (фолбэк), режимы Авто/Всегда/Никогда, очистка сирот, ретраи
 - [x] Этап 4. Служба: планировщик, JobRunner, Named Pipe сервер с ACL, DPAPI, локальное хранилище, восстановление после сбоя
-- [ ] Этап 5. Хранилища: SMB, WebDAV, FTP, FTPS
+- [x] Этап 5. Хранилища: LocalFolder, SMB (WNetAddConnection2 + учётные данные), WebDAV (PUT+MOVE, PROPFIND, MKCOL), FTP/FTPS (STOR+RENAME, MKD, PASV), несколько назначений
 - [ ] Этап 6. WPF-клиент: мастер, восстановление, журнал, настройки, трей, ru/en
 - [ ] Этап 7. Установщик Inno Setup, скрипты регистрации службы, лицензии
+
+## Этап 5: хранилища
+
+| Тип | Реализация | Особенности |
+|---|---|---|
+| `LocalFolder` | `FileSystemStorageProvider` | временный `.gbtmp`, атомарное переименование, retry, throttle |
+| `Smb` | `FileSystemStorageProvider` / `SmbStorageProvider` | UNC-путь; при заданных учётных данных — `WNetAddConnection2` (домен/логин/пароль из DPAPI) |
+| `WebDav` | `WebDavStorageProvider` | PUT во временное имя → MOVE, PROPFIND (рекурсивный), MKCOL для каталогов, Basic/NTLM, отпечаток сертификата или self-signed |
+| `Ftp` / `Ftps` | `FtpStorageProvider` | STOR → RENAME, MKD для каталогов, NLST+SIZE, пассивный режим, явный/неявный TLS, проверка отпечатка сертификата |
+
+- Пароли хранилищ хранятся в SQLite под DPAPI (LocalMachine) и никогда не передаются клиенту.
+- У каждого назначения свои retry, таймаут и лимит скорости (KB/s).
+- Проверка архива (`VerifyArchive`) работает для любого типа хранилища: для сетевых — скачивание во временный файл.
+- Несколько назначений (3-2-1): задание выгружает архив во все цели; retention удаляет старые цепочки из всех целей.
+
+Проверка: тесты `LocalFolderStorageTests`, `WebDavStorageTests` (фейковый WebDAV-сервер), `FtpStorageTests` (фейковый FTP-сервер),
+`StorageFactoryTests`, сквозные `JobRunnerIntegrationTests` (Local+WebDAV, FTP).
 
 ## Этап 4: служба — как проверить
 
@@ -75,5 +92,5 @@ SchedulerWorker (Daily/Weekly/AtStartup/OnDriveConnected, catch-up, recovery)
 ## Ограничения текущего этапа
 
 - Восстановление (`StartRestore`) пока не реализовано — этап 6.
-- Хранилища SMB/WebDAV/FTP/FTPS — этап 5 (сейчас доступно `LocalFolder`).
+- SMB-подключение с явными учётными данными и FTPS с самоподписанным сертификатом проверены только модульными тестами (в среде нет домена/SMB-шары и TLS-сервера).
 - Реальное создание VSS-снимков и запуск службы из SCM требуют прав администратора.
