@@ -1,0 +1,312 @@
+<Window x:Class="GreedyBackup.Client.Views.JobEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:loc="clr-namespace:GreedyBackup.Client.Localization"
+        Title="{Binding Title}"
+        Width="940" Height="780" MinWidth="840" MinHeight="640"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{StaticResource BgBrush}" FontFamily="Segoe UI">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Style="{StaticResource SectionTitle}" Text="{Binding Title}" />
+
+        <TabControl Grid.Row="1" Margin="0,10,0,0">
+            <!-- ===== General ===== -->
+            <TabItem Header="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_TabGeneral]}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="4,12,12,8">
+                        <TextBlock Style="{StaticResource FieldLabel}"
+                                   Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_Name]}" />
+                        <TextBox Width="460" HorizontalAlignment="Left" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" />
+                        <TextBlock Style="{StaticResource Caption}" Margin="0,3,0,0" TextWrapping="Wrap"
+                                   Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_NameHint]}" />
+
+                        <TextBlock Style="{StaticResource FieldLabel}" Margin="0,14,0,4"
+                                   Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_Sources]}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ListBox Grid.Column="0" Height="130" ItemsSource="{Binding Sources}"
+                                     SelectedItem="{Binding SelectedSource, Mode=TwoWay}" />
+                            <StackPanel Grid.Column="1" Margin="8,0,0,0" Width="170">
+                                <Button Margin="0,0,0,6"
+                                        Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_AddFolder]}"
+                                        Command="{Binding AddFolderCommand}" />
+                                <Button Margin="0,0,0,6"
+                                        Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_AddFile]}"
+                                        Command="{Binding AddFileCommand}" />
+                                <Button Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_RemoveSource]}"
+                                        Command="{Binding RemoveSourceCommand}" IsEnabled="{Binding HasSelectedSource}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="16" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Style="{StaticResource FieldLabel}"
+                                           Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_Include]}" />
+                                <TextBox Height="64" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
+                                         Text="{Binding IncludeMasks, UpdateSourceTrigger=PropertyChanged}" />
+                                <TextBlock Style="{StaticResource Caption}" Margin="0,3,0,0" TextWrapping="Wrap"
+                                           Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_IncludeHint]}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Style="{StaticResource FieldLabel}"
+                                           Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_Exclude]}" />
+                                <TextBox Height="64" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
+                                         Text="{Binding ExcludeMasks, UpdateSourceTrigger=PropertyChanged}" />
+                                <TextBlock Style="{StaticResource Caption}" Margin="0,3,0,0" TextWrapping="Wrap"
+                                           Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_ExcludeHint]}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid Margin="0,14,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="16" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Style="{StaticResource FieldLabel}"
+                                           Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_Type]}" />
+                                <ComboBox ItemsSource="{Binding TypeOptions}" DisplayMemberPath="Label"
+                                          SelectedValuePath="Value" SelectedValue="{Binding Type, Mode=TwoWay}" />
+                                <TextBlock Style="{StaticResource Caption}" Margin="0,3,0,0" TextWrapping="Wrap"
+                                           Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_TypeHint]}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Style="{StaticResource FieldLabel}"
+                                           Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_Vss]}" />
+                                <ComboBox ItemsSource="{Binding VssOptions}" DisplayMemberPath="Label"
+                                          SelectedValuePath="Value" SelectedValue="{Binding VssMode, Mode=TwoWay}" />
+                                <TextBlock Style="{StaticResource Caption}" Margin="0,3,0,0" TextWrapping="Wrap"
+                                           Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_VssHint]}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <StackPanel Margin="0,14,0,0" Orientation="Horizontal">
+                            <TextBlock VerticalAlignment="Center" Margin="0,0,10,0"
+                                       Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_FullEvery]}" />
+                            <TextBox Width="70" Text="{Binding FullEvery, UpdateSourceTrigger=PropertyChanged}" />
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ===== Schedule ===== -->
+            <TabItem Header="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_TabSchedule]}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="4,12,12,8" MaxWidth="640" HorizontalAlignment="Left">
+                        <TextBlock Style="{StaticResource FieldLabel}"
+                                   Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_ScheduleKind]}" />
+                        <ComboBox Width="340" HorizontalAlignment="Left" ItemsSource="{Binding ScheduleOptions}"
+                                  DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding ScheduleKind, Mode=TwoWay}" />
+
+                        <StackPanel Margin="0,14,0,0" Visibility="{Binding IsDailyOrWeekly, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Style="{StaticResource FieldLabel}"
+                                       Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_Time]}" />
+                            <TextBox Width="100" HorizontalAlignment="Left" Text="{Binding TimeText, UpdateSourceTrigger=PropertyChanged}" />
+                            <TextBlock Style="{StaticResource Caption}" Margin="0,3,0,0" TextWrapping="Wrap"
+                                       Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_TimeHint]}" />
+                        </StackPanel>
+
+                        <StackPanel Margin="0,14,0,0" Visibility="{Binding IsWeekly, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Style="{StaticResource FieldLabel}"
+                                       Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_WeekDays]}" />
+                            <ItemsControl ItemsSource="{Binding Days}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <CheckBox Content="{Binding Label}" IsChecked="{Binding IsChecked, Mode=TwoWay}"
+                                                  Margin="0,0,16,4" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+
+                        <StackPanel Margin="0,14,0,0" Visibility="{Binding IsDrive, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Style="{StaticResource FieldLabel}"
+                                       Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_DriveRoot]}" />
+                            <ComboBox Width="120" HorizontalAlignment="Left" ItemsSource="{Binding DriveRoots}"
+                                      SelectedItem="{Binding DriveRoot, Mode=TwoWay}" />
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ===== Archive ===== -->
+            <TabItem Header="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_TabArchive]}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="4,12,12,8" MaxWidth="680" HorizontalAlignment="Left">
+                        <TextBlock Style="{StaticResource FieldLabel}"
+                                   Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_Compression]}" />
+                        <Grid Width="440" HorizontalAlignment="Left">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Slider Grid.Column="0" Minimum="0" Maximum="9" TickFrequency="1" IsSnapToTickEnabled="True"
+                                    Value="{Binding CompressionLevel, Mode=TwoWay}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Width="24" TextAlignment="Right" VerticalAlignment="Center"
+                                       Text="{Binding CompressionLevel}" />
+                        </Grid>
+
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="16" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Style="{StaticResource FieldLabel}"
+                                           Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_Dictionary]}" />
+                                <ComboBox ItemsSource="{Binding DictionaryOptions}" DisplayMemberPath="Label"
+                                          SelectedValuePath="Value" SelectedValue="{Binding DictionarySizeMb, Mode=TwoWay}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Style="{StaticResource FieldLabel}"
+                                           Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_Threads]}" />
+                                <TextBox Text="{Binding ThreadsText, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Style="{StaticResource FieldLabel}" Margin="0,12,0,4"
+                                   Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_Volume]}" />
+                        <TextBox Width="140" HorizontalAlignment="Left" Text="{Binding VolumeSizeText, UpdateSourceTrigger=PropertyChanged}" />
+
+                        <TextBlock Style="{StaticResource FieldLabel}" Margin="0,16,0,4"
+                                   Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_ArchivePassword]}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="300" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <PasswordBox x:Name="ArchivePasswordBox" Grid.Column="0" PasswordChanged="OnArchivePasswordChanged" />
+                            <TextBlock Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center"
+                                       Text="{Binding PasswordStatus}" />
+                        </Grid>
+                        <TextBlock Style="{StaticResource Caption}" Margin="0,3,0,0" TextWrapping="Wrap"
+                                   Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_PasswordKeep]}" />
+                        <CheckBox Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_PasswordClear]}"
+                                  IsChecked="{Binding ClearPassword}"
+                                  Visibility="{Binding ShowClearPassword, Converter={StaticResource BoolToVis}}" />
+
+                        <CheckBox Margin="0,10,0,0"
+                                  Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_EncryptNames]}"
+                                  IsChecked="{Binding EncryptNames}" />
+                        <CheckBox Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_Verify]}"
+                                  IsChecked="{Binding VerifyAfterBackup}" />
+                        <CheckBox Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_Sha256]}"
+                                  IsChecked="{Binding UseSha256}" />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ===== Targets ===== -->
+            <TabItem Header="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_TabTargets]}">
+                <Grid Margin="4,12,12,8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Style="{StaticResource Caption}" Margin="0,0,0,6"
+                               Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_Targets]}" />
+
+                    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
+                        <DataGrid ItemsSource="{Binding Targets}" SelectedItem="{Binding SelectedTarget, Mode=TwoWay}" RowHeight="38">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_TargetsCol_Name]}"
+                                                    Binding="{Binding Name}" Width="1*" />
+                                <DataGridTextColumn Header="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_TargetsCol_Kind]}"
+                                                    Binding="{Binding KindText}" Width="160" />
+                                <DataGridTextColumn Header="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_TargetsCol_Location]}"
+                                                    Binding="{Binding Location}" Width="1.8*" />
+                                <DataGridTextColumn Header="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_TargetsCol_Password]}"
+                                                    Binding="{Binding PasswordText}" Width="90" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Border>
+
+                    <WrapPanel Grid.Row="2" Margin="0,10,0,0">
+                        <Button Style="{StaticResource PrimaryButton}" Margin="0,0,8,0"
+                                Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_AddTarget]}"
+                                Command="{Binding AddTargetCommand}" />
+                        <Button Margin="0,0,8,0"
+                                Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_EditTarget]}"
+                                Command="{Binding EditTargetCommand}" IsEnabled="{Binding HasSelectedTarget}" />
+                        <Button Margin="0,0,8,0"
+                                Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_RemoveTarget]}"
+                                Command="{Binding RemoveTargetCommand}" IsEnabled="{Binding HasSelectedTarget}" />
+                        <Button Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_TestTarget]}"
+                                Command="{Binding TestTargetCommand}" IsEnabled="{Binding HasSelectedTarget}" />
+                    </WrapPanel>
+
+                    <TextBlock Grid.Row="3" Margin="0,8,0,0" Text="{Binding TestMessage}"
+                               Visibility="{Binding TestMessageVisible, Converter={StaticResource BoolToVis}}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding TestOk}" Value="True">
+                                        <Setter Property="Foreground" Value="{StaticResource SuccessBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding TestOk}" Value="False">
+                                        <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </Grid>
+            </TabItem>
+
+            <!-- ===== Retention ===== -->
+            <TabItem Header="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_TabRetention]}">
+                <StackPanel Margin="4,12,12,8" MaxWidth="560" HorizontalAlignment="Left">
+                    <TextBlock Style="{StaticResource FieldLabel}"
+                               Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_KeepChains]}" />
+                    <TextBox Width="120" HorizontalAlignment="Left" Text="{Binding KeepChains, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBlock Style="{StaticResource FieldLabel}" Margin="0,14,0,4"
+                               Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_KeepDays]}" />
+                    <TextBox Width="120" HorizontalAlignment="Left" Text="{Binding KeepDays, UpdateSourceTrigger=PropertyChanged}" />
+                </StackPanel>
+            </TabItem>
+        </TabControl>
+
+        <!-- Validation -->
+        <Border Grid.Row="2" Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="6"
+                Padding="10,7" Margin="0,10,0,0"
+                Visibility="{Binding ValidationVisible, Converter={StaticResource BoolToVis}}">
+            <TextBlock Text="{Binding ValidationError}" Foreground="#7F1D1D" />
+        </Border>
+
+        <!-- Buttons -->
+        <DockPanel Grid.Row="3" Margin="0,14,0,0" LastChildFill="False">
+            <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}"
+                    Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Common_Save]}"
+                    Command="{Binding SaveCommand}" IsEnabled="{Binding CanSave}" />
+            <Button DockPanel.Dock="Right" Margin="0,0,8,0"
+                    Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Common_Cancel]}"
+                    Command="{Binding CancelCommand}" IsCancel="True" />
+        </DockPanel>
+    </Grid>
+</Window>

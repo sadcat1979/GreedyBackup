@@ -40,7 +40,10 @@ public sealed class PipeServerIntegrationTests : IAsyncLifetime
         });
         var runner = new JobRunner(_db, snapshots, archiver, storageFactory, statuses, "7za.exe");
         var executor = new JobExecutor(runner, statuses);
-        var api = new BackupServiceApi(_db, secrets, storageFactory, statuses, executor, logs, archiver, "7za.exe");
+        var restoreEngine = new GreedyBackup.Core.Restore.RestoreEngine(
+            _db, storageFactory, archiver, "7za.exe", Path.Combine(_temp.Root, "work"));
+        var restore = new RestoreManager(restoreEngine);
+        var api = new BackupServiceApi(_db, secrets, storageFactory, statuses, executor, logs, archiver, restore, "7za.exe");
 
         _server = new PipeServer(api, _pipeName, useAcl: false);
         _serverTask = Task.Run(() => _server.RunAsync(_cts.Token));

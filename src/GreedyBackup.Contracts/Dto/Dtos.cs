@@ -167,8 +167,14 @@ public sealed class RestoreRequestDto
 {
     public string JobId { get; set; } = string.Empty;
     public string BackupPointId { get; set; } = string.Empty;
+    /// <summary>Exact manifest paths to restore; null or empty means all files of the point.</summary>
     public List<string>? Files { get; set; }
     public string TargetDirectory { get; set; } = string.Empty;
+    /// <summary>
+    /// When true, files are restored to their original absolute paths and TargetDirectory is ignored.
+    /// When false, the source root (e.g. "C") is recreated under TargetDirectory.
+    /// </summary>
+    public bool RestoreToOriginalLocation { get; set; }
     public ConflictPolicy ConflictPolicy { get; set; } = ConflictPolicy.Rename;
 }
 
@@ -176,9 +182,15 @@ public sealed class RestoreProgressDto
 {
     public string JobId { get; set; } = string.Empty;
     public double ProgressPercent { get; set; }
+    public string? Stage { get; set; }
     public string? CurrentFile { get; set; }
+    public int TotalFiles { get; set; }
+    public int RestoredFiles { get; set; }
+    public int SkippedFiles { get; set; }
+    public bool IsRunning { get; set; }
     public bool Completed { get; set; }
     public string? Error { get; set; }
+    public List<string> Warnings { get; set; } = new();
 }
 
 public sealed class TestConnectionResultDto

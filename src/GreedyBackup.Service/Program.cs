@@ -3,6 +3,7 @@ using GreedyBackup.Contracts.Dto;
 using GreedyBackup.Core;
 using GreedyBackup.Core.Archivers;
 using GreedyBackup.Core.Data;
+using GreedyBackup.Core.Restore;
 using GreedyBackup.Core.Security;
 using GreedyBackup.Core.Snapshots;
 using GreedyBackup.Core.Storage;
@@ -76,6 +77,12 @@ try
         sp.GetRequiredService<JobStatusRegistry>(),
         sevenZipPath));
     builder.Services.AddSingleton<JobExecutor>();
+    builder.Services.AddSingleton(sp => new RestoreEngine(
+        sp.GetRequiredService<Database>(),
+        sp.GetRequiredService<StorageProviderFactory>(),
+        sp.GetRequiredService<IArchiver>(),
+        sevenZipPath));
+    builder.Services.AddSingleton<RestoreManager>();
     builder.Services.AddSingleton(sp => new BackupServiceApi(
         sp.GetRequiredService<Database>(),
         sp.GetRequiredService<SecretStore>(),
@@ -84,9 +91,22 @@ try
         sp.GetRequiredService<JobExecutor>(),
         sp.GetRequiredService<LogBuffer>(),
         sp.GetRequiredService<IArchiver>(),
+        sp.GetRequiredService<RestoreManager>(),
         sevenZipPath));
     builder.Services.AddSingleton<IBackupServiceApi>(sp => sp.GetRequiredService<BackupServiceApi>());
-    builder.Services.AddSingleton<PipeServer>();
+    builder.Services.AddSingleton(sp =>
+    {
+        // The pipe ACL is mandatory for the installed service. When the exe is started manually
+        // (console/debug mode) the developer can opt out with GREEDYBACKUP_NO_PIPE_ACL=1 to talk
+        // to it from an account that is not a member of GreedyBackupUsers yet.
+        var aclDisabled = !WindowsServiceHelpers.IsWindowsService()
+            && Environment.GetEnvironmentVariable("GREEDYBACKUP_NO_PIPE_ACL") == "1";
+        if (aclDisabled)
+        {
+            Log.Warning("Named pipe ACL is DISABLED (development mode, GREEDYBACKUP_NO_PIPE_ACL=1). Do not use for production.");
+        }
+        return new PipeServer(sp.GetRequiredService<IBackupServiceApi>(), IpcConstants.PipeName, useAcl: !aclDisabled);
+    });
 
     builder.Services.AddHostedService<SchedulerWorker>();
     builder.Services.AddHostedService<PipeServerHostedService>();

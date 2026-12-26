@@ -37,7 +37,7 @@ public sealed class SevenZipArchiver : IArchiver
         }
 
         // Multi-drive sources cannot share a single archive base; check this before per-file checks.
-        var baseDir = GetCommonBase(request.Files);
+        var baseDir = ArchivePaths.GetCommonBase(request.Files);
         if (baseDir is null)
         {
             return new ArchiveResult
@@ -189,6 +189,56 @@ public sealed class SevenZipArchiver : IArchiver
         };
     }
 
+    public async Task<ExtractResult> ExtractAsync(
+        string archivePath,
+        string outputDirectory,
+        string? password,
+        string sevenZipPath = "7za.exe",
+        CancellationToken ct = default)
+    {
+        if (!File.Exists(archivePath))
+        {
+            return new ExtractResult { Success = false, Error = $"Archive not found: {archivePath}" };
+        }
+
+        Directory.CreateDirectory(outputDirectory);
+
+        // As with 't', the password is not passed on the command line: 7za asks for it and reads stdin.
+        // For multi-volume archives the first volume is passed; 7za finds the other volumes next to it.
+        var arguments = new List<string> { "x", "-o" + outputDirectory, "-y", "-bso0", "-bse1", archivePath };
+        var stdin = string.IsNullOrEmpty(password) ? null : password + "\r\n" + password + "\r\n";
+
+        var result = await _runner.RunAsync(sevenZipPath, arguments, workingDirectory: null, stdinContent: stdin, onStdoutChunk: null, ct);
+
+        if (result.Cancelled)
+        {
+            return new ExtractResult { Success = false, ExitCode = result.ExitCode, Error = "Cancelled." };
+        }
+
+        if (result.ExitCode == SevenZipExitCodes.Success)
+        {
+            return new ExtractResult { Success = true, ExitCode = result.ExitCode };
+        }
+
+        if (result.ExitCode == SevenZipExitCodes.Warning)
+        {
+            return new ExtractResult
+            {
+                Success = true,
+                ExitCode = result.ExitCode,
+                Warning = SummarizeStdErr(result.StdErr),
+            };
+        }
+
+        var message = SummarizeStdErr(result.StdErr);
+        return new ExtractResult
+        {
+            Success = false,
+            ExitCode = result.ExitCode,
+            Error = string.IsNullOrEmpty(message) ? $"Extraction failed (exit {result.ExitCode})." : message,
+        };
+    }
+
     // ----- argument / stdin construction -----
 
     private static List<string> BuildArguments(ArchiveRequest request, string baseDir, string listFilePath)
@@ -273,59 +323,6 @@ public sealed class SevenZipArchiver : IArchiver
         {
             return file;
         }
-    }
-
-    // ----- common base -----
-
-    private static string? GetCommonBase(IReadOnlyList<string> files)
-    {
-        var dirs = files
-            .Select(f => Path.GetDirectoryName(f))
-            .Where(d => !string.IsNullOrEmpty(d))
-            .Select(d => d!)
-            .ToList();
-        if (dirs.Count == 0)
-        {
-            return null;
-        }
-
-        var root0 = Path.GetPathRoot(dirs[0]);
-        if (string.IsNullOrEmpty(root0))
-        {
-            return null;
-        }
-        if (dirs.Any(d => !string.Equals(Path.GetPathRoot(d), root0, StringComparison.OrdinalIgnoreCase)))
-        {
-            return null; // Different drives: no common base.
-        }
-
-        string[]? common = null;
-        foreach (var dir in dirs)
-        {
-            var root = Path.GetPathRoot(dir) ?? root0;
-            var rel = dir.Length > root.Length ? dir[root.Length..] : string.Empty;
-            var segments = rel.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
-
-            if (common is null)
-            {
-                common = segments;
-                continue;
-            }
-
-            var len = Math.Min(common.Length, segments.Length);
-            var i = 0;
-            while (i < len && common[i].Equals(segments[i], StringComparison.OrdinalIgnoreCase))
-            {
-                i++;
-            }
-            common = common.Take(i).ToArray();
-        }
-
-        if (common is null || common.Length == 0)
-        {
-            return root0;
-        }
-        return root0 + string.Join("\\", common);
     }
 
     // ----- parts / hashing -----

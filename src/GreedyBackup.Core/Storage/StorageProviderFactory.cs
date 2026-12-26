@@ -17,10 +17,11 @@ public sealed class StorageProviderFactory
     /// <summary>Secret name for the job's archive password.</summary>
     public static string ArchivePasswordSecretName(string jobId) => $"job:{jobId}:archive";
 
-    public IStorageProvider Create(JobDto job, StorageTargetDto target)
+    /// <param name="passwordOverride">Password to use instead of the stored secret (e.g. for a connection test).</param>
+    public IStorageProvider Create(JobDto job, StorageTargetDto target, string? passwordOverride = null)
     {
         var retry = Math.Max(1, target.RetryCount);
-        var password = GetPassword(job, target);
+        var password = passwordOverride ?? GetPassword(job, target);
 
         return target.Kind switch
         {

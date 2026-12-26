@@ -12,4 +12,12 @@ public interface IArchiver
         string? password,
         string sevenZipPath = "7za.exe",
         CancellationToken ct = default);
+
+    /// <summary>Extracts the archive (including all volumes next to it) into outputDirectory.</summary>
+    Task<ExtractResult> ExtractAsync(
+        string archivePath,
+        string outputDirectory,
+        string? password,
+        string sevenZipPath = "7za.exe",
+        CancellationToken ct = default);
 }

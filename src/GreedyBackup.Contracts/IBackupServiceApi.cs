@@ -24,13 +24,20 @@ public interface IBackupServiceApi
 
     Task<IReadOnlyList<LogEntryDto>> GetLogsAsync(int skip, int take, string? level, string? jobId, CancellationToken ct = default);
 
-    Task<TestConnectionResultDto> TestStorageAsync(StorageTargetDto target, CancellationToken ct = default);
+    /// <summary>
+    /// Tests a storage target. When jobId is given, the stored password of the target is used
+    /// (unless password is passed explicitly).
+    /// </summary>
+    Task<TestConnectionResultDto> TestStorageAsync(StorageTargetDto target, string? jobId = null, string? password = null, CancellationToken ct = default);
 
     /// <summary>Sets (or clears, when null) the archive password. The secret is stored DPAPI-protected.</summary>
     Task SetArchivePasswordAsync(string jobId, string? password, CancellationToken ct = default);
 
     /// <summary>Sets (or clears, when null) the password of a storage target.</summary>
     Task SetStoragePasswordAsync(string jobId, string targetId, string? password, CancellationToken ct = default);
+
+    /// <summary>Full file list of a backup point as of that moment (manifests applied along the chain).</summary>
+    Task<IReadOnlyList<ManifestEntryDto>> GetRestoreFilesAsync(string jobId, string backupPointId, CancellationToken ct = default);
 
     Task StartRestoreAsync(RestoreRequestDto request, CancellationToken ct = default);
     Task<RestoreProgressDto> GetRestoreProgressAsync(string jobId, CancellationToken ct = default);

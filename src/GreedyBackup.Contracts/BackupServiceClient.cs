@@ -57,14 +57,17 @@ public sealed class BackupServiceClient : IBackupServiceApi, IDisposable
     public Task<IReadOnlyList<LogEntryDto>> GetLogsAsync(int skip, int take, string? level, string? jobId, CancellationToken ct = default)
         => InvokeListAsync<LogEntryDto>("GetLogs", ct, skip, take, level, jobId);
 
-    public Task<TestConnectionResultDto> TestStorageAsync(StorageTargetDto target, CancellationToken ct = default)
-        => InvokeAsync<TestConnectionResultDto>("TestStorage", ct, target);
+    public Task<TestConnectionResultDto> TestStorageAsync(StorageTargetDto target, string? jobId = null, string? password = null, CancellationToken ct = default)
+        => InvokeAsync<TestConnectionResultDto>("TestStorage", ct, target, jobId, password);
 
     public Task SetArchivePasswordAsync(string jobId, string? password, CancellationToken ct = default)
         => InvokeVoidAsync("SetArchivePassword", ct, jobId, password);
 
     public Task SetStoragePasswordAsync(string jobId, string targetId, string? password, CancellationToken ct = default)
         => InvokeVoidAsync("SetStoragePassword", ct, jobId, targetId, password);
+
+    public Task<IReadOnlyList<ManifestEntryDto>> GetRestoreFilesAsync(string jobId, string backupPointId, CancellationToken ct = default)
+        => InvokeListAsync<ManifestEntryDto>("GetRestoreFiles", ct, jobId, backupPointId);
 
     public Task StartRestoreAsync(RestoreRequestDto request, CancellationToken ct = default)
         => InvokeVoidAsync("StartRestore", ct, request);

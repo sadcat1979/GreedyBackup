@@ -20,6 +20,7 @@ public sealed class BackupServiceApi : IBackupServiceApi
     private readonly JobExecutor _executor;
     private readonly LogBuffer _logs;
     private readonly IArchiver _archiver;
+    private readonly RestoreManager _restore;
     private readonly string _sevenZipPath;
 
     public BackupServiceApi(
@@ -30,6 +31,7 @@ public sealed class BackupServiceApi : IBackupServiceApi
         JobExecutor executor,
         LogBuffer logs,
         IArchiver archiver,
+        RestoreManager restore,
         string sevenZipPath)
     {
         _jobs = new JobRepository(db);
@@ -40,6 +42,7 @@ public sealed class BackupServiceApi : IBackupServiceApi
         _executor = executor;
         _logs = logs;
         _archiver = archiver;
+        _restore = restore;
         _sevenZipPath = sevenZipPath;
     }
 
@@ -197,11 +200,15 @@ public sealed class BackupServiceApi : IBackupServiceApi
     public Task<IReadOnlyList<LogEntryDto>> GetLogsAsync(int skip, int take, string? level, string? jobId, CancellationToken ct = default)
         => Task.FromResult(_logs.Query(skip, take, level, jobId));
 
-    public async Task<TestConnectionResultDto> TestStorageAsync(StorageTargetDto target, CancellationToken ct = default)
+    public async Task<TestConnectionResultDto> TestStorageAsync(
+        StorageTargetDto target,
+        string? jobId = null,
+        string? password = null,
+        CancellationToken ct = default)
     {
         try
         {
-            using var provider = _storageFactory.Create(new JobDto(), target);
+            using var provider = _storageFactory.Create(new JobDto { Id = jobId ?? string.Empty }, target, password);
             var result = await provider.TestConnectionAsync(ct).ConfigureAwait(false);
             return new TestConnectionResultDto
             {
@@ -216,11 +223,24 @@ public sealed class BackupServiceApi : IBackupServiceApi
         }
     }
 
+    public Task<IReadOnlyList<ManifestEntryDto>> GetRestoreFilesAsync(string jobId, string backupPointId, CancellationToken ct = default)
+    {
+        var state = _restore.GetState(jobId, backupPointId);
+        IReadOnlyList<ManifestEntryDto> files = state.Entries.Values
+            .Where(e => e.EntryType == "File")
+            .OrderBy(e => e.Path, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        return Task.FromResult(files);
+    }
+
     public Task StartRestoreAsync(RestoreRequestDto request, CancellationToken ct = default)
-        => throw new ServiceException("Restore is not implemented yet (planned for stage 6).");
+    {
+        _restore.Start(request);
+        return Task.CompletedTask;
+    }
 
     public Task<RestoreProgressDto> GetRestoreProgressAsync(string jobId, CancellationToken ct = default)
-        => Task.FromResult(new RestoreProgressDto { JobId = jobId });
+        => Task.FromResult(_restore.GetProgress(jobId));
 
     public Task SetArchivePasswordAsync(string jobId, string? password, CancellationToken ct = default)
     {

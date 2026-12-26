@@ -155,7 +155,11 @@ public sealed class PipeServer
                         ct).ConfigureAwait(false);
                     break;
                 case "TestStorage":
-                    result = await _api.TestStorageAsync(Arg<StorageTargetDto>(request, 0), ct).ConfigureAwait(false);
+                    result = await _api.TestStorageAsync(
+                        Arg<StorageTargetDto>(request, 0),
+                        ArgNullableString(request, 1),
+                        ArgNullableString(request, 2),
+                        ct).ConfigureAwait(false);
                     break;
                 case "SetArchivePassword":
                     await _api.SetArchivePasswordAsync(ArgString(request, 0), ArgNullableString(request, 1), ct).ConfigureAwait(false);
@@ -164,6 +168,9 @@ public sealed class PipeServer
                 case "SetStoragePassword":
                     await _api.SetStoragePasswordAsync(ArgString(request, 0), ArgString(request, 1), ArgNullableString(request, 2), ct).ConfigureAwait(false);
                     result = null;
+                    break;
+                case "GetRestoreFiles":
+                    result = await _api.GetRestoreFilesAsync(ArgString(request, 0), ArgString(request, 1), ct).ConfigureAwait(false);
                     break;
                 case "StartRestore":
                     await _api.StartRestoreAsync(Arg<RestoreRequestDto>(request, 0), ct).ConfigureAwait(false);

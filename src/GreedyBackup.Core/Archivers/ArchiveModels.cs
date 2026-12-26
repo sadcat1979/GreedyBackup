@@ -59,3 +59,11 @@ public sealed class VerifyResult
     public required bool Success { get; init; }
     public string Message { get; init; } = string.Empty;
 }
+
+public sealed class ExtractResult
+{
+    public required bool Success { get; init; }
+    public int ExitCode { get; init; }
+    public string? Warning { get; init; }
+    public string? Error { get; init; }
+}
