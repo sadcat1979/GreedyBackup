@@ -97,5 +97,13 @@ public sealed class Database
             protected   BLOB NOT NULL,
             updated_utc TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS snapshot_sets (
+            set_id        TEXT PRIMARY KEY,
+            job_id        TEXT NULL,
+            provider      TEXT NOT NULL,
+            created_utc   TEXT NOT NULL,
+            volumes_json  TEXT NOT NULL
+        );
         """;
 }
