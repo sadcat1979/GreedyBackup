@@ -1,0 +1,57 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{FD11CA95-1045-417F-A01D-3DCB16D885E8}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GreedyBackup.Contracts", "src\GreedyBackup.Contracts\GreedyBackup.Contracts.csproj", "{F338B0C4-5C13-4F01-956E-578D52BCAA04}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GreedyBackup.Core", "src\GreedyBackup.Core\GreedyBackup.Core.csproj", "{B810C7DD-91A5-4341-A629-0D6C39C8B0E9}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GreedyBackup.Service", "src\GreedyBackup.Service\GreedyBackup.Service.csproj", "{D83716AD-53CC-4BB0-8A2A-AEA89B0B00B5}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GreedyBackup.Client", "src\GreedyBackup.Client\GreedyBackup.Client.csproj", "{2A9A1558-B692-4900-BF0E-31FBB0C7BD73}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{ED47C1B6-16C2-4ACE-AE6F-34A12867F879}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GreedyBackup.Tests", "tests\GreedyBackup.Tests\GreedyBackup.Tests.csproj", "{7719223C-AACC-4193-BF00-513F034BD5A1}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{F338B0C4-5C13-4F01-956E-578D52BCAA04}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F338B0C4-5C13-4F01-956E-578D52BCAA04}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F338B0C4-5C13-4F01-956E-578D52BCAA04}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F338B0C4-5C13-4F01-956E-578D52BCAA04}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B810C7DD-91A5-4341-A629-0D6C39C8B0E9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B810C7DD-91A5-4341-A629-0D6C39C8B0E9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B810C7DD-91A5-4341-A629-0D6C39C8B0E9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B810C7DD-91A5-4341-A629-0D6C39C8B0E9}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D83716AD-53CC-4BB0-8A2A-AEA89B0B00B5}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D83716AD-53CC-4BB0-8A2A-AEA89B0B00B5}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D83716AD-53CC-4BB0-8A2A-AEA89B0B00B5}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D83716AD-53CC-4BB0-8A2A-AEA89B0B00B5}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2A9A1558-B692-4900-BF0E-31FBB0C7BD73}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2A9A1558-B692-4900-BF0E-31FBB0C7BD73}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2A9A1558-B692-4900-BF0E-31FBB0C7BD73}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2A9A1558-B692-4900-BF0E-31FBB0C7BD73}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7719223C-AACC-4193-BF00-513F034BD5A1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7719223C-AACC-4193-BF00-513F034BD5A1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7719223C-AACC-4193-BF00-513F034BD5A1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7719223C-AACC-4193-BF00-513F034BD5A1}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{F338B0C4-5C13-4F01-956E-578D52BCAA04} = {FD11CA95-1045-417F-A01D-3DCB16D885E8}
+		{B810C7DD-91A5-4341-A629-0D6C39C8B0E9} = {FD11CA95-1045-417F-A01D-3DCB16D885E8}
+		{D83716AD-53CC-4BB0-8A2A-AEA89B0B00B5} = {FD11CA95-1045-417F-A01D-3DCB16D885E8}
+		{2A9A1558-B692-4900-BF0E-31FBB0C7BD73} = {FD11CA95-1045-417F-A01D-3DCB16D885E8}
+		{7719223C-AACC-4193-BF00-513F034BD5A1} = {ED47C1B6-16C2-4ACE-AE6F-34A12867F879}
+	EndGlobalSection
+EndGlobal

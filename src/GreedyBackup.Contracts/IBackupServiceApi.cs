@@ -1,0 +1,30 @@
+using GreedyBackup.Contracts.Dto;
+
+namespace GreedyBackup.Contracts;
+
+/// <summary>
+/// RPC surface exposed by the service over a Named Pipe.
+/// Request/response messages are serialized as UTF-8 JSON frames:
+/// [int32 length][json payload].
+/// </summary>
+public interface IBackupServiceApi
+{
+    Task<IReadOnlyList<JobDto>> GetJobsAsync(CancellationToken ct = default);
+    Task<JobDto> SaveJobAsync(JobDto job, CancellationToken ct = default);
+    Task DeleteJobAsync(string jobId, CancellationToken ct = default);
+
+    Task StartJobAsync(string jobId, CancellationToken ct = default);
+    Task CancelJobAsync(string jobId, CancellationToken ct = default);
+    Task<IReadOnlyList<JobStatusDto>> GetStatusesAsync(CancellationToken ct = default);
+    Task<JobStatusDto> GetJobStatusAsync(string jobId, CancellationToken ct = default);
+
+    Task<IReadOnlyList<BackupPointDto>> GetBackupPointsAsync(string jobId, CancellationToken ct = default);
+    Task<IReadOnlyList<ManifestEntryDto>> GetManifestAsync(string backupPointId, CancellationToken ct = default);
+    Task VerifyArchiveAsync(string backupPointId, CancellationToken ct = default);
+
+    Task<IReadOnlyList<LogEntryDto>> GetLogsAsync(int skip, int take, string? level, string? jobId, CancellationToken ct = default);
+
+    Task<TestConnectionResultDto> TestStorageAsync(StorageTargetDto target, CancellationToken ct = default);
+    Task StartRestoreAsync(RestoreRequestDto request, CancellationToken ct = default);
+    Task<RestoreProgressDto> GetRestoreProgressAsync(string jobId, CancellationToken ct = default);
+}
