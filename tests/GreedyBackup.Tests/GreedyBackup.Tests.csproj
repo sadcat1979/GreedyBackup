@@ -1,10 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net8.0-windows</TargetFramework>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <RootNamespace>GreedyBackup.Tests</RootNamespace>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -19,6 +20,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\GreedyBackup.Contracts\GreedyBackup.Contracts.csproj" />
     <ProjectReference Include="..\..\src\GreedyBackup.Core\GreedyBackup.Core.csproj" />
+    <ProjectReference Include="..\..\src\GreedyBackup.Service\GreedyBackup.Service.csproj" />
   </ItemGroup>
 
 </Project>

@@ -22,8 +22,14 @@ public interface ISnapshotSet : IDisposable
     /// <summary>Volume root ("C:\") to snapshot device object ("\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopyN").</summary>
     IReadOnlyDictionary<string, string> VolumeSnapshots { get; }
 
-    /// <summary>Maps an original file path to its path inside the snapshot.</summary>
+    /// <summary>Maps an original file path to its path inside the snapshot (\\?\GLOBALROOT\...).</summary>
     string MapPath(string originalPath);
+
+    /// <summary>
+    /// Maps an original file path to a path readable by external tools (7-Zip), i.e. through
+    /// a drive letter that is mounted on the shadow copy. Falls back to MapPath when no mount exists.
+    /// </summary>
+    string MapPathForArchiver(string originalPath);
 }
 
 /// <summary>Raised when a snapshot set cannot be created.</summary>

@@ -214,6 +214,27 @@ public sealed class SnapshotSession : IDisposable
         }
     }
 
+    /// <summary>
+    /// Returns a path readable by 7-Zip: the shadow copy mounted on a drive letter when active,
+    /// otherwise the original path.
+    /// </summary>
+    public string MapPathForArchiver(string originalPath)
+    {
+        if (_set is null)
+        {
+            return originalPath;
+        }
+
+        try
+        {
+            return _set.MapPathForArchiver(originalPath);
+        }
+        catch (SnapshotException)
+        {
+            return originalPath;
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed)

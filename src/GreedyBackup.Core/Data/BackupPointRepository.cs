@@ -9,7 +9,7 @@ public sealed class BackupPointRepository
     private const string SelectColumns = """
         bp.id, bp.job_id, bp.type, bp.parent_id, bp.started_utc, bp.completed_utc, bp.status,
         bp.archive_key, bp.archive_sha256, bp.archive_size, bp.error, bp.archive_parts,
-        (SELECT COUNT(*) FROM manifest_entries me WHERE me.point_id = bp.id)
+        bp.file_count
         """;
 
     private readonly Database _db;
@@ -50,6 +50,26 @@ public sealed class BackupPointRepository
         return reader.Read() ? ReadPoint(reader) : null;
     }
 
+    /// <summary>Backup points that were still marked Running when the service stopped.</summary>
+    public IReadOnlyList<BackupPointDto> GetRunning()
+    {
+        var result = new List<BackupPointDto>();
+        using var connection = _db.Open();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT {SelectColumns}
+            FROM backup_points bp
+            WHERE bp.status = 'Running'
+            ORDER BY bp.started_utc;
+            """;
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            result.Add(ReadPoint(reader));
+        }
+        return result;
+    }
+
     public BackupPointDto? GetLatestCompleted(string jobId)
     {
         using var connection = _db.Open();
@@ -72,8 +92,8 @@ public sealed class BackupPointRepository
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
             INSERT INTO backup_points (id, job_id, type, parent_id, started_utc, completed_utc, status,
-                                       archive_key, archive_sha256, archive_size, error, archive_parts)
-            VALUES ($id, $jobId, $type, $parentId, $started, $completed, $status, $key, $sha, $size, $error, $parts)
+                                       archive_key, archive_sha256, archive_size, error, archive_parts, file_count)
+            VALUES ($id, $jobId, $type, $parentId, $started, $completed, $status, $key, $sha, $size, $error, $parts, $fileCount)
             ON CONFLICT(id) DO UPDATE SET
                 completed_utc = excluded.completed_utc,
                 status = excluded.status,
@@ -81,7 +101,8 @@ public sealed class BackupPointRepository
                 archive_sha256 = excluded.archive_sha256,
                 archive_size = excluded.archive_size,
                 error = excluded.error,
-                archive_parts = excluded.archive_parts;
+                archive_parts = excluded.archive_parts,
+                file_count = excluded.file_count;
             """;
         cmd.Parameters.AddWithValue("$id", point.Id);
         cmd.Parameters.AddWithValue("$jobId", point.JobId);
@@ -96,6 +117,7 @@ public sealed class BackupPointRepository
         cmd.Parameters.AddWithValue("$error", (object?)point.Error ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$parts",
             point.ArchiveParts.Count == 0 ? DBNull.Value : JsonSerializer.Serialize(point.ArchiveParts));
+        cmd.Parameters.AddWithValue("$fileCount", point.FileCount);
         cmd.ExecuteNonQuery();
     }
 

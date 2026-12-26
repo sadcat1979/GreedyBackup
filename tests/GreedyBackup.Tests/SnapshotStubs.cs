@@ -23,6 +23,8 @@ internal sealed class StubSnapshotSet : ISnapshotSet
         return SnapshotPathMapper.Map(root, device, originalPath);
     }
 
+    public string MapPathForArchiver(string originalPath) => MapPath(originalPath);
+
     public void Dispose()
     {
         Disposed = true;

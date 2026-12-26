@@ -47,6 +47,26 @@ public sealed class Database
         using var cmd = connection.CreateCommand();
         cmd.CommandText = Schema;
         cmd.ExecuteNonQuery();
+
+        // Migrations for databases created by earlier builds.
+        EnsureColumn(connection, "backup_points", "file_count", "INTEGER NOT NULL DEFAULT 0");
+    }
+
+    private static void EnsureColumn(SqliteConnection connection, string table, string column, string definition)
+    {
+        using (var check = connection.CreateCommand())
+        {
+            check.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = $column;";
+            check.Parameters.AddWithValue("$column", column);
+            if (Convert.ToInt64(check.ExecuteScalar()) > 0)
+            {
+                return;
+            }
+        }
+
+        using var alter = connection.CreateCommand();
+        alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition};";
+        alter.ExecuteNonQuery();
     }
 
     public const string Schema = """
@@ -71,7 +91,8 @@ public sealed class Database
             archive_parts   TEXT NULL,
             archive_sha256  TEXT NULL,
             archive_size    INTEGER NULL,
-            error           TEXT NULL
+            error           TEXT NULL,
+            file_count      INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS ix_backup_points_job_started ON backup_points(job_id, started_utc);
 

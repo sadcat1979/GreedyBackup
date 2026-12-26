@@ -33,7 +33,7 @@ public sealed class MetadataChangeDetector : IChangeDetector
 
             if (!prev.TryGetValue(f.FullPath, out var p))
             {
-                added.Add((f, computeSha256 ? ComputeSha256(f.FullPath) : null));
+                added.Add((f, computeSha256 ? ComputeSha256(f.ReadFrom) : null));
                 continue;
             }
 
@@ -41,7 +41,7 @@ public sealed class MetadataChangeDetector : IChangeDetector
             string? sha = null;
             if (computeSha256)
             {
-                sha = ComputeSha256(f.FullPath);
+                sha = ComputeSha256(f.ReadFrom);
                 if (!string.Equals(sha, p.Sha256, StringComparison.OrdinalIgnoreCase))
                 {
                     changed = true;

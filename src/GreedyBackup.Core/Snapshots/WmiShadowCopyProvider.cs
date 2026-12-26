@@ -117,6 +117,7 @@ public sealed class WmiShadowCopyProvider : ISnapshotProvider
 internal sealed class WmiSnapshotSet : ISnapshotSet
 {
     private readonly Dictionary<string, string> _volumeSnapshots;
+    private readonly Dictionary<string, char> _mountLetters = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
     public Guid SetId { get; }
@@ -127,6 +128,19 @@ internal sealed class WmiSnapshotSet : ISnapshotSet
     {
         SetId = setId;
         _volumeSnapshots = volumeSnapshots;
+
+        try
+        {
+            foreach (var (volume, device) in volumeSnapshots)
+            {
+                _mountLetters[volume] = SnapshotVolumeMounter.Mount(device);
+            }
+        }
+        catch
+        {
+            UnmountAll();
+            throw;
+        }
     }
 
     public string MapPath(string originalPath)
@@ -142,6 +156,22 @@ internal sealed class WmiSnapshotSet : ISnapshotSet
         return SnapshotPathMapper.Map(root, device, originalPath);
     }
 
+    public string MapPathForArchiver(string originalPath)
+    {
+        if (!SnapshotPathMapper.TryGetVolumeRoot(originalPath, out var root))
+        {
+            return MapPath(originalPath);
+        }
+        if (!_mountLetters.TryGetValue(root, out var letter))
+        {
+            return MapPath(originalPath);
+        }
+
+        var normalized = GreedyBackup.Core.Files.PathUtil.FromExtended(originalPath);
+        var remainder = normalized.Length > root.Length ? normalized[root.Length..] : string.Empty;
+        return letter + ":\\" + remainder.TrimStart('\\');
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -149,9 +179,27 @@ internal sealed class WmiSnapshotSet : ISnapshotSet
             return;
         }
         _disposed = true;
+
+        UnmountAll();
         foreach (var device in _volumeSnapshots.Values)
         {
             WmiShadowCopyProvider.TryDeleteByDeviceObject(device);
         }
+    }
+
+    private void UnmountAll()
+    {
+        foreach (var letter in _mountLetters.Values)
+        {
+            try
+            {
+                SnapshotVolumeMounter.Unmount(letter);
+            }
+            catch
+            {
+                // Best effort.
+            }
+        }
+        _mountLetters.Clear();
     }
 }

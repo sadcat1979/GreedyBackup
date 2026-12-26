@@ -164,6 +164,7 @@ internal sealed class AlphaVssSnapshotSet : ISnapshotSet
 {
     private readonly IVssBackupComponents _backup;
     private readonly Dictionary<string, string> _volumeSnapshots;
+    private readonly Dictionary<string, char> _mountLetters = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
     public Guid SetId { get; }
@@ -178,6 +179,20 @@ internal sealed class AlphaVssSnapshotSet : ISnapshotSet
         _backup = backup;
         SetId = setId;
         _volumeSnapshots = volumeSnapshots;
+
+        // Mount each snapshot on a drive letter so 7-Zip (which strips \\?\) can read it.
+        try
+        {
+            foreach (var (volume, device) in volumeSnapshots)
+            {
+                _mountLetters[volume] = SnapshotVolumeMounter.Mount(device);
+            }
+        }
+        catch
+        {
+            UnmountAll();
+            throw;
+        }
     }
 
     public string MapPath(string originalPath)
@@ -193,6 +208,24 @@ internal sealed class AlphaVssSnapshotSet : ISnapshotSet
         return SnapshotPathMapper.Map(root, device, originalPath);
     }
 
+    public string MapPathForArchiver(string originalPath)
+    {
+        if (!SnapshotPathMapper.TryGetVolumeRoot(originalPath, out var root))
+        {
+            return MapPath(originalPath);
+        }
+        if (!_mountLetters.TryGetValue(root, out var letter))
+        {
+            return MapPath(originalPath);
+        }
+
+        var normalized = PathUtilFromExtended(originalPath);
+        var remainder = normalized.Length > root.Length ? normalized[root.Length..] : string.Empty;
+        return letter + ":\\" + remainder.TrimStart('\\');
+    }
+
+    private static string PathUtilFromExtended(string path) => GreedyBackup.Core.Files.PathUtil.FromExtended(path);
+
     public void Dispose()
     {
         if (_disposed)
@@ -200,6 +233,8 @@ internal sealed class AlphaVssSnapshotSet : ISnapshotSet
             return;
         }
         _disposed = true;
+
+        UnmountAll();
 
         try
         {
@@ -218,5 +253,21 @@ internal sealed class AlphaVssSnapshotSet : ISnapshotSet
         {
             // Ignore dispose failures.
         }
+    }
+
+    private void UnmountAll()
+    {
+        foreach (var letter in _mountLetters.Values)
+        {
+            try
+            {
+                SnapshotVolumeMounter.Unmount(letter);
+            }
+            catch
+            {
+                // Best effort.
+            }
+        }
+        _mountLetters.Clear();
     }
 }
