@@ -18,7 +18,10 @@ coverage*.xml
 # Third-party binaries (7za.exe is supplied separately, see third_party/7zip/README.md)
 third_party/7zip/*.exe
 third_party/7zip/*.dll
-third_party/7zip/License.txt
+
+# Installer build outputs
+installer/staging/
+dist/
 
 # OS junk
 Thumbs.db
