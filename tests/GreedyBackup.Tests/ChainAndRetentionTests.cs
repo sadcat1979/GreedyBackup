@@ -74,6 +74,76 @@ public sealed class ChainAndRetentionTests
     }
 
     [Fact]
+    public void Retention_all_mode_deletes_a_chain_violating_either_limit()
+    {
+        var decision = RetentionEngine.Evaluate(
+            SamplePoints(),
+            new RetentionPolicy { KeepChains = 2, KeepDays = 5, CombineMode = RetentionCombineMode.All },
+            Base.AddDays(14));
+
+        var ids = decision.PointsToDelete.Select(p => p.Id).OrderBy(x => x).ToList();
+        Assert.Equal(new[] { "f1", "i1", "i2", "orphan" }, ids);
+        Assert.DoesNotContain(decision.PointsToDelete, p => p.Id is "f2" or "i3");
+    }
+
+    [Fact]
+    public void Retention_all_mode_counts_chains_after_expired_chains_are_removed()
+    {
+        var points = new List<BackupPointDto>
+        {
+            Point("old", BackupType.Full, null, 1),
+            Point("mid", BackupType.Full, null, 10),
+            Point("new", BackupType.Full, null, 11),
+        };
+
+        var decision = RetentionEngine.Evaluate(
+            points,
+            new RetentionPolicy { KeepChains = 2, KeepDays = 5, CombineMode = RetentionCombineMode.All },
+            Base.AddDays(14));
+
+        var ids = decision.PointsToDelete.Select(p => p.Id).ToList();
+        Assert.Equal(new[] { "old" }, ids);
+    }
+
+    [Fact]
+    public void Retention_any_mode_keeps_a_chain_that_satisfies_one_limit()
+    {
+        // f1 is older than 5 days but still within the 2-chain limit, so "either limit" keeps it.
+        var decision = RetentionEngine.Evaluate(
+            SamplePoints(),
+            new RetentionPolicy { KeepChains = 2, KeepDays = 5, CombineMode = RetentionCombineMode.Any },
+            Base.AddDays(14));
+
+        var ids = decision.PointsToDelete.Select(p => p.Id).ToList();
+        Assert.Equal(new[] { "orphan" }, ids);
+    }
+
+    [Fact]
+    public void Retention_any_mode_deletes_a_chain_violating_both_limits()
+    {
+        var decision = RetentionEngine.Evaluate(
+            SamplePoints(),
+            new RetentionPolicy { KeepChains = 1, KeepDays = 5, CombineMode = RetentionCombineMode.Any },
+            Base.AddDays(14));
+
+        var ids = decision.PointsToDelete.Select(p => p.Id).OrderBy(x => x).ToList();
+        Assert.Equal(new[] { "f1", "i1", "i2", "orphan" }, ids);
+        Assert.DoesNotContain(decision.PointsToDelete, p => p.Id is "f2" or "i3");
+    }
+
+    [Fact]
+    public void Retention_any_mode_still_applies_a_single_active_limit()
+    {
+        var decision = RetentionEngine.Evaluate(
+            SamplePoints(),
+            new RetentionPolicy { KeepChains = 1, KeepDays = 0, CombineMode = RetentionCombineMode.Any },
+            Base.AddDays(20));
+
+        var ids = decision.PointsToDelete.Select(p => p.Id).OrderBy(x => x).ToList();
+        Assert.Equal(new[] { "f1", "i1", "i2", "orphan" }, ids);
+    }
+
+    [Fact]
     public void Failed_and_cancelled_points_are_always_removed()
     {
         var points = SamplePoints();

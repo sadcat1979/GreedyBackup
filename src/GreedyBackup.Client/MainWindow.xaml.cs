@@ -27,6 +27,7 @@ public partial class MainWindow : Window
 
         vm.ShowJobEditor = OpenJobEditorAsync;
         vm.ShowRestore = OpenRestore;
+        vm.Storages.ShowEditor = OpenStorageEditor;
         vm.JobFailed += OnJobFailed;
 
         Loaded += OnLoaded;
@@ -195,11 +196,36 @@ public partial class MainWindow : Window
 
     // ----- dialogs -----
 
-    private Task<bool> OpenJobEditorAsync(JobDto? job)
+    private async Task<bool> OpenJobEditorAsync(JobDto? job)
     {
-        var vm = new JobEditorViewModel(_client, job);
+        IReadOnlyList<StorageTargetDto> storages;
+        try
+        {
+            storages = await _client.GetStoragesAsync();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                string.Format(Loc.Instance["Editor_LoadStoragesFailed"], ex.Message),
+                Loc.Instance["Common_ErrorTitle"],
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return false;
+        }
+
+        var vm = new JobEditorViewModel(
+            _client,
+            job,
+            storages,
+            _vm.Jobs.Select(j => j.Name).ToList());
         var window = new JobEditorWindow(vm) { Owner = this };
-        return Task.FromResult(window.ShowDialog() == true);
+        return window.ShowDialog() == true;
+    }
+
+    private bool OpenStorageEditor(StorageTargetViewModel vm)
+    {
+        var window = new StorageTargetWindow(vm) { Owner = this };
+        return window.ShowDialog() == true;
     }
 
     private void OpenRestore(string jobId)

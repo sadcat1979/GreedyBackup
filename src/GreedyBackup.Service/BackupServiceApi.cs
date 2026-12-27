@@ -1,3 +1,4 @@
+using System.Text.Json;
 using GreedyBackup.Contracts;
 using GreedyBackup.Contracts.Dto;
 using GreedyBackup.Core;
@@ -13,6 +14,7 @@ namespace GreedyBackup.Service;
 public sealed class BackupServiceApi : IBackupServiceApi
 {
     private readonly JobRepository _jobs;
+    private readonly StorageRepository _storages;
     private readonly BackupPointRepository _points;
     private readonly SecretStore _secrets;
     private readonly StorageProviderFactory _storageFactory;
@@ -35,6 +37,7 @@ public sealed class BackupServiceApi : IBackupServiceApi
         string sevenZipPath)
     {
         _jobs = new JobRepository(db);
+        _storages = new StorageRepository(db);
         _points = new BackupPointRepository(db);
         _secrets = secrets;
         _storageFactory = storageFactory;
@@ -44,6 +47,8 @@ public sealed class BackupServiceApi : IBackupServiceApi
         _archiver = archiver;
         _restore = restore;
         _sevenZipPath = sevenZipPath;
+        _storages.ImportFromJobs();
+        MigrateLegacyStorageSecrets();
     }
 
     public Task<IReadOnlyList<JobDto>> GetJobsAsync(CancellationToken ct = default)
@@ -64,6 +69,27 @@ public sealed class BackupServiceApi : IBackupServiceApi
         job.CreatedUtc = existing?.CreatedUtc ?? DateTimeOffset.UtcNow;
         job.UpdatedUtc = DateTimeOffset.UtcNow;
         job.HasArchivePassword = _secrets.Has(StorageProviderFactory.ArchivePasswordSecretName(job.Id));
+        for (var i = 0; i < job.Targets.Count; i++)
+        {
+            if (string.IsNullOrWhiteSpace(job.Targets[i].Id))
+            {
+                job.Targets[i].Id = Guid.NewGuid().ToString("N");
+            }
+
+            var stored = _storages.Get(job.Targets[i].Id);
+            if (stored is null)
+            {
+                // Jobs created by older builds (or by API clients) still work: their embedded
+                // destinations are imported into the shared list on first save.
+                stored = CopyStorage(job.Targets[i]);
+                stored.HasPassword = _secrets.Has(StorageProviderFactory.PasswordSecretName(stored));
+                _storages.Upsert(stored);
+            }
+
+            var selected = CopyStorage(stored);
+            selected.HasPassword = _secrets.Has(StorageProviderFactory.PasswordSecretName(selected));
+            job.Targets[i] = selected;
+        }
 
         _jobs.Upsert(job);
         Log.Information("Job '{Name}' ({Id}) saved.", job.Name, job.Id);
@@ -76,6 +102,82 @@ public sealed class BackupServiceApi : IBackupServiceApi
         _jobs.Delete(jobId);
         _statuses.Remove(jobId);
         Log.Information("Job {JobId} deleted.", jobId);
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<StorageTargetDto>> GetStoragesAsync(CancellationToken ct = default)
+    {
+        var storages = _storages.GetAll();
+        foreach (var storage in storages)
+        {
+            storage.HasPassword = _secrets.Has(StorageProviderFactory.PasswordSecretName(storage));
+        }
+        return Task.FromResult<IReadOnlyList<StorageTargetDto>>(storages);
+    }
+
+    public Task<StorageTargetDto> SaveStorageAsync(StorageTargetDto storage, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(storage.Name))
+        {
+            throw new ServiceException("Storage name is required.");
+        }
+        if (string.IsNullOrWhiteSpace(storage.Location))
+        {
+            throw new ServiceException("Storage location is required.");
+        }
+        if (string.IsNullOrWhiteSpace(storage.Id))
+        {
+            storage.Id = Guid.NewGuid().ToString("N");
+        }
+
+        storage.HasPassword = _secrets.Has(StorageProviderFactory.PasswordSecretName(storage));
+        _storages.Upsert(storage);
+
+        // Jobs keep their own copy of the destination. Propagate an edit so every job sees the
+        // current connection settings and password flag.
+        foreach (var job in _jobs.GetAll())
+        {
+            var changed = false;
+            for (var i = 0; i < job.Targets.Count; i++)
+            {
+                if (!string.Equals(job.Targets[i].Id, storage.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                var copy = CopyStorage(storage);
+                copy.HasPassword = _secrets.Has(StorageProviderFactory.PasswordSecretName(copy));
+                job.Targets[i] = copy;
+                changed = true;
+            }
+            if (changed)
+            {
+                _jobs.Upsert(job);
+            }
+        }
+
+        Log.Information("Storage '{Name}' ({Id}) saved.", storage.Name, storage.Id);
+        return Task.FromResult(storage);
+    }
+
+    public Task DeleteStorageAsync(string storageId, CancellationToken ct = default)
+    {
+        var storage = _storages.Get(storageId)
+                      ?? throw new ServiceException($"Storage '{storageId}' was not found.");
+        var users = _jobs.GetAll()
+            .Where(j => j.Targets.Any(t => string.Equals(t.Id, storageId, StringComparison.OrdinalIgnoreCase)))
+            .Select(j => j.Name)
+            .ToList();
+        if (users.Count > 0)
+        {
+            throw new ServiceException(
+                $"Storage '{storage.Name}' is used by job(s): {string.Join(", ", users)}. Remove it from those jobs first.");
+        }
+        if (!_storages.Delete(storageId))
+        {
+            throw new ServiceException($"Storage '{storageId}' was not found.");
+        }
+        _secrets.Remove(StorageProviderFactory.PasswordSecretName(storage));
+        Log.Information("Storage '{Name}' ({Id}) deleted.", storage.Name, storage.Id);
         return Task.CompletedTask;
     }
 
@@ -200,15 +302,21 @@ public sealed class BackupServiceApi : IBackupServiceApi
     public Task<IReadOnlyList<LogEntryDto>> GetLogsAsync(int skip, int take, string? level, string? jobId, CancellationToken ct = default)
         => Task.FromResult(_logs.Query(skip, take, level, jobId));
 
+    public Task ClearLogsAsync(CancellationToken ct = default)
+    {
+        _logs.Clear();
+        return Task.CompletedTask;
+    }
+
     public async Task<TestConnectionResultDto> TestStorageAsync(
         StorageTargetDto target,
-        string? jobId = null,
+        string? storageId = null,
         string? password = null,
         CancellationToken ct = default)
     {
         try
         {
-            using var provider = _storageFactory.Create(new JobDto { Id = jobId ?? string.Empty }, target, password);
+            using var provider = _storageFactory.Create(new JobDto(), target, password);
             var result = await provider.TestConnectionAsync(ct).ConfigureAwait(false);
             return new TestConnectionResultDto
             {
@@ -262,12 +370,11 @@ public sealed class BackupServiceApi : IBackupServiceApi
         return Task.CompletedTask;
     }
 
-    public Task SetStoragePasswordAsync(string jobId, string targetId, string? password, CancellationToken ct = default)
+    public Task SetStoragePasswordAsync(string storageId, string? password, CancellationToken ct = default)
     {
-        var job = _jobs.Get(jobId) ?? throw new ServiceException($"Job '{jobId}' was not found.");
-        var target = job.Targets.FirstOrDefault(t => t.Id == targetId)
-                     ?? throw new ServiceException($"Storage target '{targetId}' was not found.");
-        var name = StorageProviderFactory.PasswordSecretName(job, target);
+        var storage = _storages.Get(storageId)
+                      ?? throw new ServiceException($"Storage '{storageId}' was not found.");
+        var name = StorageProviderFactory.PasswordSecretName(storage);
         if (string.IsNullOrEmpty(password))
         {
             _secrets.Remove(name);
@@ -276,6 +383,51 @@ public sealed class BackupServiceApi : IBackupServiceApi
         {
             _secrets.Set(name, password);
         }
+
+        storage.HasPassword = _secrets.Has(name);
+        _storages.Upsert(storage);
+
+        foreach (var job in _jobs.GetAll())
+        {
+            var changed = false;
+            for (var i = 0; i < job.Targets.Count; i++)
+            {
+                if (!string.Equals(job.Targets[i].Id, storageId, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                job.Targets[i].HasPassword = storage.HasPassword;
+                changed = true;
+                _secrets.Remove(StorageProviderFactory.LegacyPasswordSecretName(job, job.Targets[i]));
+            }
+            if (changed)
+            {
+                _jobs.Upsert(job);
+            }
+        }
         return Task.CompletedTask;
     }
+
+    private void MigrateLegacyStorageSecrets()
+    {
+        foreach (var job in _jobs.GetAll())
+        {
+            foreach (var target in job.Targets)
+            {
+                var name = StorageProviderFactory.PasswordSecretName(target);
+                if (!_secrets.Has(name) && target.HasPassword)
+                {
+                    var legacy = _secrets.Get(StorageProviderFactory.LegacyPasswordSecretName(job, target));
+                    if (!string.IsNullOrEmpty(legacy))
+                    {
+                        _secrets.Set(name, legacy);
+                    }
+                }
+            }
+        }
+    }
+
+    private static StorageTargetDto CopyStorage(StorageTargetDto storage)
+        => JsonSerializer.Deserialize<StorageTargetDto>(
+               JsonSerializer.Serialize(storage, PipeProtocol.Json), PipeProtocol.Json)!;
 }

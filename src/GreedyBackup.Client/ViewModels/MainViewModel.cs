@@ -8,6 +8,7 @@ using GreedyBackup.Client.Localization;
 using GreedyBackup.Client.Services;
 using GreedyBackup.Contracts;
 using GreedyBackup.Contracts.Dto;
+using GreedyBackup.ServiceManagement;
 
 namespace GreedyBackup.Client.ViewModels;
 
@@ -18,10 +19,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly DispatcherTimer _timer;
     private readonly Dictionary<string, JobRunState> _lastStates = new(StringComparer.OrdinalIgnoreCase);
     private int _tick;
+    private bool _startupServiceChecked;
 
     public ObservableCollection<JobItemViewModel> Jobs { get; } = new();
     public LogsViewModel Logs { get; }
+    public StoragesViewModel Storages { get; }
     public SettingsViewModel Settings { get; }
+    public ServiceManagementViewModel ServiceManagement { get; }
 
     /// <summary>Set by the main window: opens the job editor, returns true when the job was saved.</summary>
     public Func<JobDto?, Task<bool>>? ShowJobEditor { get; set; }
@@ -39,13 +43,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string? _statusMessage;
     [ObservableProperty] private bool _isJobsSection = true;
     [ObservableProperty] private bool _isLogsSection;
+    [ObservableProperty] private bool _isStoragesSection;
     [ObservableProperty] private bool _isSettingsSection;
 
-    public MainViewModel(BackupServiceClient client, ClientSettings settings)
+    public MainViewModel(BackupServiceClient client, ClientSettings settings, IServiceManager? serviceManager = null)
     {
         _client = client;
+        ServiceManagement = new ServiceManagementViewModel(serviceManager ?? ServiceManagerFactory.CreateDefault());
         Logs = new LogsViewModel(client);
-        Settings = new SettingsViewModel(client, settings);
+        Storages = new StoragesViewModel(client);
+        Settings = new SettingsViewModel(client, settings, ServiceManagement);
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _timer.Tick += async (_, _) => await OnTickAsync();
@@ -58,6 +65,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public bool IsJobsVisible => IsJobsSection;
     public bool IsLogsVisible => IsLogsSection;
+    public bool IsStoragesVisible => IsStoragesSection;
     public bool IsSettingsVisible => IsSettingsSection;
 
     public bool HasJobs => Jobs.Count > 0;
@@ -85,7 +93,59 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public void Start()
     {
         _timer.Start();
-        _ = RefreshAsync();
+        _ = InitializeAsync();
+    }
+
+    private async Task InitializeAsync()
+    {
+        await OfferServiceInstallIfMissingAsync();
+        await RefreshAsync();
+    }
+
+    /// <summary>
+    /// On the first start the client checks whether the Windows service exists at all. If it is
+    /// missing, the user is offered to install it right away (elevation is requested via UAC).
+    /// </summary>
+    private async Task OfferServiceInstallIfMissingAsync()
+    {
+        if (_startupServiceChecked)
+        {
+            return;
+        }
+        _startupServiceChecked = true;
+        ServiceManagement.RefreshStatus();
+        ServiceManagement.RefreshAccess();
+        if (!ServiceManagement.IsNotInstalled)
+        {
+            return;
+        }
+
+        if (!ServiceManagement.Layout.CanInstall)
+        {
+            StatusMessage = ServiceManagement.LayoutProblemText;
+            MessageBox.Show(
+                string.Format(Loc.Instance["Service_InstallUnavailable"], ServiceManagement.LayoutProblemText),
+                Loc.Instance["Common_ErrorTitle"],
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        var accountKey = ServiceManagement.SelectedAccount == ServiceAccount.BackupService
+            ? "Service_Account_BackupService"
+            : "Service_Account_LocalSystem";
+        var answer = MessageBox.Show(
+            string.Format(Loc.Instance["Service_InstallOffer"], Loc.Instance[accountKey]),
+            Loc.Instance["App_Title"],
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes)
+        {
+            StatusMessage = Loc.Instance["Service_InstallSkipped"];
+            return;
+        }
+
+        await ServiceManagement.InstallServiceCommand.ExecuteAsync(null);
     }
 
     public void Stop() => _timer.Stop();
@@ -101,6 +161,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _tick++;
         if (IsBusy)
         {
+            return;
+        }
+        ServiceManagement.RefreshStatus();
+        if (!ServiceManagement.IsRunning)
+        {
+            MarkServiceUnavailable();
             return;
         }
         await RefreshStatusesAsync();
@@ -141,9 +207,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
         IsLogsSection = false;
+        IsStoragesSection = false;
         IsSettingsSection = false;
         OnPropertyChanged(nameof(IsJobsVisible));
         OnPropertyChanged(nameof(IsLogsVisible));
+        OnPropertyChanged(nameof(IsStoragesVisible));
         OnPropertyChanged(nameof(IsSettingsVisible));
     }
 
@@ -154,9 +222,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
         IsJobsSection = false;
+        IsStoragesSection = false;
         IsSettingsSection = false;
         OnPropertyChanged(nameof(IsJobsVisible));
         OnPropertyChanged(nameof(IsLogsVisible));
+        OnPropertyChanged(nameof(IsStoragesVisible));
         OnPropertyChanged(nameof(IsSettingsVisible));
         _ = Logs.RefreshAsync();
     }
@@ -169,9 +239,27 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         IsJobsSection = false;
         IsLogsSection = false;
+        IsStoragesSection = false;
         OnPropertyChanged(nameof(IsJobsVisible));
         OnPropertyChanged(nameof(IsLogsVisible));
+        OnPropertyChanged(nameof(IsStoragesVisible));
         OnPropertyChanged(nameof(IsSettingsVisible));
+    }
+
+    partial void OnIsStoragesSectionChanged(bool value)
+    {
+        if (!value)
+        {
+            return;
+        }
+        IsJobsSection = false;
+        IsLogsSection = false;
+        IsSettingsSection = false;
+        OnPropertyChanged(nameof(IsJobsVisible));
+        OnPropertyChanged(nameof(IsLogsVisible));
+        OnPropertyChanged(nameof(IsStoragesVisible));
+        OnPropertyChanged(nameof(IsSettingsVisible));
+        _ = Storages.RefreshAsync();
     }
 
     private void OnJobsChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -189,6 +277,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             job.RefreshLocalization();
         }
         Settings.RefreshLocalization();
+        Storages.RefreshLocalization();
+        if (!IsConnected && !ServiceManagement.IsRunning)
+        {
+            MarkServiceUnavailable();
+        }
         OnPropertyChanged(nameof(ConnectionStatusText));
         OnPropertyChanged(nameof(ConnectionBannerText));
         OnPropertyChanged(nameof(StatusText));
@@ -196,6 +289,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (IsLogsSection)
         {
             _ = Logs.ReloadAsync();
+        }
+        if (IsStoragesSection)
+        {
+            _ = Storages.RefreshAsync();
         }
     }
 
@@ -217,8 +314,47 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task RefreshAsync()
     {
+        ServiceManagement.RefreshStatus();
+        if (!ServiceManagement.IsRunning)
+        {
+            MarkServiceUnavailable();
+            return;
+        }
         await LoadJobsAsync();
+        await Storages.RefreshAsync();
         await RefreshStatusesAsync();
+    }
+
+    private void MarkServiceUnavailable()
+    {
+        var locationKey = ServiceManagement.State switch
+        {
+            WindowsServiceState.NotInstalled => "Service_State_NotInstalled_Error",
+            WindowsServiceState.Stopped => "Service_State_Stopped_Error",
+            WindowsServiceState.StartPending => "Service_State_StartPending_Error",
+            WindowsServiceState.StopPending => "Service_State_StopPending_Error",
+            WindowsServiceState.ContinuePending => "Service_State_ContinuePending_Error",
+            WindowsServiceState.PausePending => "Service_State_PausePending_Error",
+            WindowsServiceState.Paused => "Service_State_Paused_Error",
+            _ => "Service_State_Unknown_Error",
+        };
+        var reason = Loc.Instance[locationKey];
+        if (ServiceManagement.State == WindowsServiceState.Unknown
+            && !string.IsNullOrWhiteSpace(ServiceManagement.StatusError))
+        {
+            reason = string.Format(Loc.Instance["Service_CheckFailed"], ServiceManagement.StatusError);
+        }
+
+        if (IsConnected)
+        {
+            IsConnected = false;
+        }
+        if (!string.Equals(ConnectionError, reason, StringComparison.Ordinal))
+        {
+            ConnectionError = reason;
+        }
+        Settings.SetConnected(false, reason);
+        UpdateCommandStates();
     }
 
     private async Task LoadJobsAsync()
@@ -335,6 +471,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             await LoadJobsAsync();
             await RefreshStatusesAsync();
         }
+    }
+
+    [RelayCommand]
+    private void OpenServiceSettings()
+    {
+        IsSettingsSection = true;
     }
 
     [RelayCommand]

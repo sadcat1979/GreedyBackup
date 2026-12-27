@@ -21,6 +21,7 @@
     <ProjectReference Include="..\..\src\GreedyBackup.Contracts\GreedyBackup.Contracts.csproj" />
     <ProjectReference Include="..\..\src\GreedyBackup.Core\GreedyBackup.Core.csproj" />
     <ProjectReference Include="..\..\src\GreedyBackup.Service\GreedyBackup.Service.csproj" />
+    <ProjectReference Include="..\..\src\GreedyBackup.ServiceManagement\GreedyBackup.ServiceManagement.csproj" />
   </ItemGroup>
 
 </Project>

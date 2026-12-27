@@ -1,3 +1,5 @@
+using GreedyBackup.Contracts.Dto;
+
 namespace GreedyBackup.Core.Archivers;
 
 public enum ArchiveFormat
@@ -52,6 +54,8 @@ public sealed class ArchiveResult
     /// <summary>Warnings collected from stderr (exit code 1).</summary>
     public string? Warning { get; init; }
     public string? Error { get; init; }
+    /// <summary>Path layout chosen for this archive (relative normally, absolute for multi-drive sources).</summary>
+    public ArchivePathLayout PathLayout { get; init; } = ArchivePathLayout.Relative;
 }
 
 public sealed class VerifyResult

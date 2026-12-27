@@ -10,8 +10,12 @@ public sealed class StorageProviderFactory
 
     public StorageProviderFactory(SecretStore? secrets = null) => _secrets = secrets;
 
-    /// <summary>Secret name for a storage target's password.</summary>
-    public static string PasswordSecretName(JobDto job, StorageTargetDto target)
+    /// <summary>Secret name for a shared storage destination's password.</summary>
+    public static string PasswordSecretName(StorageTargetDto target)
+        => $"storage:{target.Id}:password";
+
+    /// <summary>Secret name used by builds that kept passwords inside each job.</summary>
+    public static string LegacyPasswordSecretName(JobDto job, StorageTargetDto target)
         => $"job:{job.Id}:target:{target.Id}:password";
 
     /// <summary>Secret name for the job's archive password.</summary>
@@ -129,7 +133,8 @@ public sealed class StorageProviderFactory
         {
             return null;
         }
-        return _secrets.Get(PasswordSecretName(job, target));
+        return _secrets.Get(PasswordSecretName(target))
+               ?? (string.IsNullOrEmpty(job.Id) ? null : _secrets.Get(LegacyPasswordSecretName(job, target)));
     }
 
     public string? GetArchivePassword(string jobId) => _secrets?.Get(ArchivePasswordSecretName(jobId));

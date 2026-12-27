@@ -10,9 +10,10 @@
 | `src/GreedyBackup.Core` | Движок: SQLite-репозитории, обход файлов, инкременты, цепочки, retention, архиватор 7-Zip, VSS-снимки, хранилища, DPAPI-секреты |
 | `src/GreedyBackup.Service` | Служба Windows: планировщик, выполнение заданий, Named Pipe сервер с ACL, логирование |
 | `src/GreedyBackup.Client` | WPF-клиент: MVVM (CommunityToolkit.Mvvm), ru/en, трей, редактор заданий, восстановление, журнал, настройки |
-| `tests/GreedyBackup.Tests` | xUnit-тесты (126 тестов) |
+| `src/GreedyBackup.ServiceManagement` | Управление службой из клиента: статус SCM, установка/запуск/остановка/удаление с UAC, выдача доступа пользователю |
+| `tests/GreedyBackup.Tests` | xUnit-тесты (183 теста) |
 | `third_party/7zip` | `7za.exe` и `License.txt` (LGPL, поставляется отдельным файлом) |
-| `installer/` | Inno Setup (`GreedyBackup.iss`), скрипты регистрации службы, `build.ps1` |
+| `installer/` | Inno Setup (`GreedyBackup.iss`), скрипты управления службой, `build.ps1` |
 | `docs/` | release notes и `THIRD_PARTY_LICENSES.md` |
 
 ## Сборка и тесты
@@ -23,7 +24,8 @@ dotnet test tests/GreedyBackup.Tests/GreedyBackup.Tests.csproj
 
 # Установщик (нужны .NET 8 SDK, Inno Setup 6 и third_party\7zip\7za.exe)
 powershell -ExecutionPolicy Bypass -File installer\build.ps1
-# → dist\GreedyBackup-Setup-1.0.0.exe
+# → dist\GreedyBackup-Setup-1.1.5.exe
+# → dist\GreedyBackup-1.1.5-win-x64.zip (переносной набор: client, service, scripts, docs, README)
 ```
 
 ## Статус этапов
@@ -34,61 +36,108 @@ powershell -ExecutionPolicy Bypass -File installer\build.ps1
 - [x] Этап 4. Служба: планировщик, JobRunner, Named Pipe сервер с ACL, DPAPI, локальное хранилище, восстановление после сбоя
 - [x] Этап 5. Хранилища: LocalFolder, SMB (WNetAddConnection2 + учётные данные), WebDAV (PUT+MOVE, PROPFIND, MKCOL), FTP/FTPS (STOR+RENAME, MKD, PASV), несколько назначений
 - [x] Этап 6. WPF-клиент: редактор заданий, восстановление (выбор точки/файлов, конфликты), журнал, настройки, трей, ru/en
-- [x] Этап 7. Установщик Inno Setup, скрипты регистрации службы (LocalSystem / NT SERVICE\BackupService), лицензии
+- [x] Этап 7. Установщик Inno Setup, скрипты регистрации службы (LocalSystem / NT SERVICE\GreedyBackupService), лицензии
+- [x] Этап 8. Управление службой из клиента: установка/запуск/остановка/удаление, UAC и выдача доступа; установщик только раскладывает файлы
+
+## Этап 8: управление службой из клиента
+
+Установщик **не регистрирует, не запускает и не останавливает службу** и не предлагает выбрать её учётную запись.
+Он только раскладывает файлы клиента, службы и скриптов обслуживания. Вся жизнь службы управляется из клиента:
+
+1. При запуске клиент опрашивает SCM. Если служба `GreedyBackupService` отсутствует, он предлагает установить её
+   (диалог «Служба не установлена. Установить её сейчас?»).
+2. Установка, запуск, остановка, удаление и выдача доступа выполняются через запрос UAC: клиент запускает
+   соответствующий PowerShell-скрипт из `scripts` с повышением прав. Результат скрипт возвращает через временный JSON-файл.
+3. При установке создаются группа `GreedyBackupUsers`, служба с отложенным автозапуском и восстановлением 1/5/15 минут,
+   права на `%ProgramData%\GreedyBackup`; исходный пользователь клиента добавляется в группу (это важно при вводе
+   учётных данных администратора в UAC). Для `NT SERVICE\GreedyBackupService` скрипт заранее выдаёт в локальной
+   политике безопасности привилегии `SeBackupPrivilege/SeRestorePrivilege` учётной записи службы (через
+   `LsaAddAccountRights`), и только затем задаёт их как обязательные (`sc privs`) и запускает службу — без этого
+   SCM возвращал ошибку 1297. После установки служба сразу запускается.
+4. В разделе **«Настройки → Служба»** доступны:
+   - состояние службы Windows (не установлена / остановлена / запускается / работает / …);
+   - выбор учётной записи перед установкой: `LocalSystem` (рекомендуется), `NT SERVICE\GreedyBackupService`
+     с минимальными привилегиями `SeBackupPrivilege/SeRestorePrivilege` или **«Учётная запись Windows»** —
+     после подтверждения UAC появится окно ввода логина и пароля (Windows PowerShell `Get-Credential`);
+     выбранной учётной записи выдаются `SeServiceLogonRight`, `SeBackupPrivilege` и `SeRestorePrivilege`,
+     а пароль передаётся службе напрямую через `New-Service -Credential` и не попадает в командную строку;
+   - кнопки «Установить службу», «Запустить», «Остановить», «Удалить службу»;
+   - состояние доступа текущего пользователя и кнопка «Разрешить доступ»;
+   - результат последней операции; выданный доступ применяется автоматически, без повторного входа в Windows.
+5. Если служба установлена, но остановлена или недоступна, клиент не ждёт таймаута именованного канала: он сразу
+   показывает понятную причину и кнопку «Управление службой» в баннере. Задания становятся доступны после запуска службы.
+6. Удаление службы из клиента останавливает и удаляет её, **сохраняя** задания, журналы, резервные копии и группу
+   `GreedyBackupUsers`. Для полной очистки используйте `uninstall-service.ps1 -RemoveGroup -RemoveData`.
+
+Доступ к именованному каналу: служба добавляет в ACL явные ACE для SID каждого участника локальной группы
+`GreedyBackupUsers` (не только ACE для SID самой группы) и раз в секунду проверяет состав группы. Если состав
+изменился, ожидающий экземпляр канала пересоздаётся со свежим ACL. Поэтому доступ, выданный из клиента, действует
+сразу — без перезапуска службы, клиента и без повторного входа в Windows. Это работает и для `LocalSystem`, и для
+`NT SERVICE\GreedyBackupService`; участники, не входящие в группу и не администраторы, по-прежнему получают отказ.
 
 ## Этап 7: установка
 
 ### Установщик
 
-`dist\GreedyBackup-Setup-1.0.0.exe` (собирается `installer\build.ps1`, Inno Setup 6.7+):
+`dist\GreedyBackup-Setup-1.1.5.exe` (собирается `installer\build.ps1`, Inno Setup 6.7+):
 
 1. Копирует службу в `{app}\Service` (включая `7za.exe` и `License.txt`), клиент — в `{app}\Client`,
-   скрипты обслуживания — в `{app}\scripts`, документацию — в `{app}\docs`.
-2. Показывает страницу выбора учётной записи службы:
-   - **LocalSystem** (по умолчанию) — полный доступ к файлам, VSS и сетевым ресурсам;
-   - **NT SERVICE\BackupService** — виртуальная учётная запись с минимальными привилегиями
-     `SeBackupPrivilege/SeRestorePrivilege`.
-3. Регистрирует службу `GreedyBackupService`:
-   - тип запуска — **Automatic (Delayed Start)**;
-   - восстановление при сбое — перезапуск через **1, 5 и 15 минут** (`sc failure ... reset= 86400 actions= restart/60000/restart/300000/restart/900000`);
-   - описание, права на каталог `%ProgramData%\GreedyBackup` (SYSTEM/Administrators — полный доступ,
-     Users — чтение; для `BackupService` — полный доступ по SID службы);
-   - создаёт локальную группу **`GreedyBackupUsers`** и добавляет в неё пользователя, запустившего установку
-     (клиент получает доступ к именованному каналу через ACL; для вступления в группу может потребоваться
-     повторный вход, либо запуск клиента от администратора);
-   - запускает службу и проверяет появление канала `\\.\pipe\GreedyBackup`.
-4. Создаёт ярлыки в меню «Пуск», (опционально) на рабочем столе и автозапуск клиента в трее (HKCU\...\Run).
-5. После установки предлагает запустить клиент.
+   скрипты обслуживания (`install-service.ps1`, `uninstall-service.ps1`, `service-control.ps1`,
+   `grant-service-access.ps1`, общий `service-common.ps1`) — в `{app}\scripts`, документацию — в `{app}\docs`.
+2. Создаёт ярлыки в меню «Пуск», (опционально) на рабочем столе и автозапуск клиента в трее (HKCU\...\Run).
+3. После установки предлагает запустить клиент. Служба при установке не регистрируется и не запускается:
+   при первом запуске клиент сам обнаружит её отсутствие и предложит установить.
 
-Удаление: останавливает и удаляет службу (скрипт `{app}\scripts\uninstall-service.ps1`), закрывает клиент.
+Переносной набор `dist\GreedyBackup-1.1.5-win-x64.zip` содержит ту же раскладку (`client`, `service`, `scripts`,
+`docs`, `README.md`), что и установленная программа, и позволяет запустить клиент без инсталлятора — служба
+устанавливается из него так же, через UAC.
+
+Удаление программы: закрывает клиент и останавливает/удаляет службу, если она была установлена из клиента
+(скрипт `{app}\scripts\uninstall-service.ps1`).
 **Данные в `%ProgramData%\GreedyBackup` сохраняются** (задания, журналы, БД). Для полной очистки:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File "C:\Program Files\GreedyBackup\scripts\uninstall-service.ps1" -RemoveGroup -RemoveData
 ```
 
-### Ручная регистрация и обновление службы
+### Ручное управление службой (PowerShell)
 
 ```powershell
-# LocalSystem (по умолчанию), добавить текущего пользователя в GreedyBackupUsers
+# LocalSystem (по умолчанию), выдать доступ пользователю клиента
 powershell -ExecutionPolicy Bypass -File installer\scripts\install-service.ps1 `
-    -ServiceExe "C:\Program Files\GreedyBackup\Service\GreedyBackup.Service.exe" -Account LocalSystem -AddCurrentUser
+    -ServiceExe "C:\Program Files\GreedyBackup\Service\GreedyBackup.Service.exe" -Account LocalSystem `
+    -ClientUser "$env:USERDOMAIN\$env:USERNAME"
 
-# Минимальные права: NT SERVICE\BackupService + SeBackupPrivilege/SeRestorePrivilege
+# Минимальные права: NT SERVICE\GreedyBackupService + SeBackupPrivilege/SeRestorePrivilege
 powershell -ExecutionPolicy Bypass -File installer\scripts\install-service.ps1 `
-    -ServiceExe "C:\Program Files\GreedyBackup\Service\GreedyBackup.Service.exe" -Account BackupService -AddCurrentUser
+    -ServiceExe "C:\Program Files\GreedyBackup\Service\GreedyBackup.Service.exe" -Account BackupService `
+    -ClientUser "$env:USERDOMAIN\$env:USERNAME"
+
+# Обычная учётная запись Windows: появится окно ввода логина и пароля (Get-Credential)
+powershell -ExecutionPolicy Bypass -File installer\scripts\install-service.ps1 `
+    -ServiceExe "C:\Program Files\GreedyBackup\Service\GreedyBackup.Service.exe" -Account WindowsUser `
+    -ClientUser "$env:USERDOMAIN\$env:USERNAME"
+
+# Запуск и остановка
+powershell -ExecutionPolicy Bypass -File installer\scripts\service-control.ps1 -Action Start
+powershell -ExecutionPolicy Bypass -File installer\scripts\service-control.ps1 -Action Stop
+
+# Выдать доступ текущему пользователю (создаёт группу GreedyBackupUsers при необходимости)
+powershell -ExecutionPolicy Bypass -File installer\scripts\grant-service-access.ps1 -UserName "$env:USERDOMAIN\$env:USERNAME"
 
 # Удалить службу (данные сохраняются)
 powershell -ExecutionPolicy Bypass -File installer\scripts\uninstall-service.ps1
 ```
 
 Скрипт `install-service.ps1` идемпотентен: при обновлении останавливает и пересоздаёт службу, сохраняя данные.
-Требует прав администратора.
+Все операции со службой требуют прав администратора; из клиента повышение прав выполняется через UAC. Скрипты
+поддерживают параметр `-ResultFile` (JSON `{ success, message }`) — через него клиент получает результат.
+Файлы скриптов должны храниться в UTF-8 с BOM: их запускает Windows PowerShell 5.1.
 
 ### Служба и сетевые диски (важно)
 
 Буквы сетевых дисков (`Z:\`, `Y:\`) существуют только в сеансе пользователя, который их подключил.
-Служба работает в сеансе 0 (LocalSystem) или под учётной записью `NT SERVICE\BackupService`, поэтому
+Служба работает в сеансе 0 (LocalSystem) или под учётной записью `NT SERVICE\GreedyBackupService`, поэтому
 **не видит пользовательские подключённые диски**. В заданиях указывайте UNC-пути (`\\server\share\folder`)
 и, при необходимости, учётные данные хранилища — служба подключает SMB-ресурс сама через `WNetAddConnection2`.
 VSS-снимки для сетевых путей не создаются (снимки доступны только для локальных NTFS-томов; для UNC-источников
@@ -105,8 +154,8 @@ VSS-снимки для сетевых путей не создаются (сн�
 ```powershell
 sc.exe qc GreedyBackupService          # тип запуска DELAYED_AUTO_START, учётная запись службы
 sc.exe qfailure GreedyBackupService    # restart/60000, restart/300000, restart/900000
-sc.exe qprivs GreedyBackupService      # для BackupService: SeBackupPrivilege/SeRestorePrivilege
-net localgroup GreedyBackupUsers       # пользователь, запускавший установку
+sc.exe qprivs GreedyBackupService      # для NT SERVICE\GreedyBackupService: SeBackupPrivilege/SeRestorePrivilege
+net localgroup GreedyBackupUsers       # пользователь, запускавший клиент
 Get-Service GreedyBackupService        # Status = Running
 ```
 
@@ -117,11 +166,12 @@ Get-Service GreedyBackupService        # Status = Running
 | Окно / раздел | Что умеет |
 |---|---|
 | Главное окно | список заданий с состоянием/прогрессом/расписанием, кнопки «Новое», «Изменить», «Запустить», «Отменить», «Восстановить», «Проверить архив», «Удалить»; карточка выбранного задания (источники, хранилища, ошибка); статус службы; статус-бар |
-| Редактор задания | вкладки «Основное» (имя, источники, маски, тип копии, VSS, полная копия каждые N инкрементальных), «Расписание» (ежедневно/еженедельно/при старте/по подключению диска), «Архив» (сжатие, словарь, потоки, разбиение на тома, пароль AES-256, шифрование имён, проверка, SHA-256), «Хранилища» (несколько назначений, проверка соединения), «Хранение» (число цепочек, дни) |
+| Редактор задания | вкладки «Основное» (имя, источники, маски, тип копии, VSS; для инкрементальной — полная копия каждые N инкрементальных), «Расписание» (ежедневно/еженедельно, время; для еженедельного — дни недели), «Архив» (сжатие, словарь, потоки, разбиение на тома, пароль AES-256, шифрование имён, проверка, SHA-256), «Хранилища» (выбор из заранее созданного списка), «Хранение» (число цепочек, дни, режим И/ИЛИ) |
 | Диалог хранилища | LocalFolder / SMB / WebDAV / FTP / FTPS, учётные данные, пассивный режим, отпечаток/самоподписанный сертификат, лимит скорости, таймаут, повторы; кнопка «Проверить соединение» |
 | Восстановление | выбор задания и точки во времени, список файлов на момент точки (фильтр, «Выбрать все»/«Снять выбор»), целевая папка или восстановление в исходные места, политика конфликтов (перезаписать / пропустить / переименовать), прогресс и итог |
-| Журнал | последние записи службы (кольцевой буфер 5000), фильтры по уровню и заданию, автообновление |
-| Настройки | язык ru/en, сворачивать/закрывать в трей, проверка подключения к службе, версия, канал, папка данных |
+| Хранилища | отдельный раздел: список общих назначений (LocalFolder / SMB / WebDAV / FTP / FTPS), добавление, изменение, проверка соединения, удаление; пароли хранятся в службе и переиспользуются заданиями |
+| Журнал | последние записи службы (кольцевой буфер 5000), фильтры по уровню и заданию, автообновление, очистка записей в окне (файлы журнала на диске сохраняются) |
+| Настройки | язык ru/en, сворачивать/закрывать в трей, проверка подключения к службе, версия, канал, папка данных; управление службой: статус, установка/запуск/остановка/удаление, выбор учётной записи, выдача доступа |
 | Трей | значок, меню «Открыть» / «Выход», уведомления о сбое задания и о сворачивании |
 
 Восстановление на стороне службы (`RestoreEngine` + `RestoreManager`):
@@ -130,11 +180,14 @@ Get-Service GreedyBackupService        # Status = Running
 - каждый файл извлекается из самого нового архива цепочки, где он менялся (`7za x` с паролем через stdin);
 - архив берётся из первого доступного хранилища (локальное читается напрямую, сетевое — скачивается во временную папку `Work\restore_*`);
 - путь назначения: исходный абсолютный путь (`RestoreToOriginalLocation`) либо `TargetDirectory\<корень источника>\...` (например `C:\Data\a.txt` → `C\Data\a.txt`, UNC → `UNC\server\share\...`);
+- источники с разных дисков сохраняются в один архив: для них 7-Zip получает `-spf` и абсолютные пути, а раскладка (`ArchiveLayout`) записывается в точку восстановления; старые точки по умолчанию относительные и продолжают восстанавливаться;
+- при активном VSS-снимке файлы читаются через смонтированную букву диска, а не по сырому `\\?\GLOBALROOT\...` (7-Zip такой путь не открывает); для абсолютных архивов в точке дополнительно сохраняется карта исходных корней в буквы снимка (`ArchiveRoots`), поэтому восстановление находит файлы по исходным путям;
 - конфликты: `Overwrite`, `Skip`, `Rename` (`name (1).ext`);
 - прогресс (этап, файл, счётчики) опрашивается клиентом через `GetRestoreProgressAsync`.
 
-Проверка: `dotnet test --filter "FullyQualifiedName~RestoreIntegrationTests"` (7 тестов: цепочка, выборочные файлы и конфликты,
-шифрованный архив, разбитый архив, восстановление в исходное место, `RestoreManager`, WebDAV-хранилище).
+Проверка: `dotnet test --filter "FullyQualifiedName~RestoreIntegrationTests"` (8 тестов: цепочка, выборочные файлы и конфликты,
+шифрованный архив, разбитый архив, восстановление в исходное место, `RestoreManager`, WebDAV-хранилище,
+источники на разных дисках).
 
 Запуск клиента после сборки:
 
@@ -156,10 +209,11 @@ Get-Service GreedyBackupService        # Status = Running
 | `WebDav` | `WebDavStorageProvider` | PUT во временное имя → MOVE, PROPFIND (рекурсивный), MKCOL для каталогов, Basic/NTLM, отпечаток сертификата или self-signed |
 | `Ftp` / `Ftps` | `FtpStorageProvider` | STOR → RENAME, MKD для каталогов, NLST+SIZE, пассивный режим, явный/неявный TLS, проверка отпечатка сертификата |
 
-- Пароли хранилищ хранятся в SQLite под DPAPI (LocalMachine) и никогда не передаются клиенту.
+- Пароли хранилищ хранятся в SQLite под DPAPI (LocalMachine) и никогда не передаются клиенту; пароль принадлежит общему хранилищу, а не отдельному заданию.
 - У каждого назначения свои retry, таймаут и лимит скорости (KB/s).
 - Проверка архива (`VerifyArchive`) работает для любого типа хранилища: для сетевых — скачивание во временный файл.
-- Несколько назначений (3-2-1): задание выгружает архив во все цели; retention удаляет старые цепочки из всех целей.
+- Хранилища создаются заранее в отдельном разделе и выбираются в задании (можно несколько — для 3-2-1). Задание хранит копию настроек выбранного хранилища; изменение общего хранилища обновляет эту копию во всех заданиях, а удалить используемое хранилище нельзя до исключения его из заданий. Хранилища из заданий старых версий автоматически переносятся в общий список при запуске службы.
+- Retention поддерживает два режима сочетания ограничений: **И** — цепочка удаляется при нарушении хотя бы одного из двух ненулевых ограничений (число цепочек или возраст); **ИЛИ** — только когда нарушены оба. Если задано одно ограничение, оно применяется как обычно.
 
 Проверка: тесты `LocalFolderStorageTests`, `WebDavStorageTests` (фейковый WebDAV-сервер), `FtpStorageTests` (фейковый FTP-сервер),
 `StorageFactoryTests`, сквозные `JobRunnerIntegrationTests` (Local+WebDAV, FTP).
@@ -201,7 +255,7 @@ SchedulerWorker (Daily/Weekly/AtStartup/OnDriveConnected, catch-up, recovery)
 
 ### Хранилище данных
 
-- `%ProgramData%\GreedyBackup\greedybackup.db` — SQLite (WAL): задания, точки, манифесты, секреты, наборы снимков
+- `%ProgramData%\GreedyBackup\greedybackup.db` — SQLite (WAL): задания, общие хранилища, точки, манифесты, секреты, наборы снимков
 - `%ProgramData%\GreedyBackup\Logs\service-*.log` — Serilog (ротация по дням, 14 файлов)
 - `%ProgramData%\GreedyBackup\Work\` — временные архивы (удаляются после выгрузки)
 - `%ProgramData%\GreedyBackup\Secrets\` — резерв для секретов; пароли хранятся в БД в DPAPI (LocalMachine)
@@ -211,5 +265,11 @@ SchedulerWorker (Daily/Weekly/AtStartup/OnDriveConnected, catch-up, recovery)
 - SMTP-уведомления (поле `SmtpNotificationTo` в DTO есть) пока не отправляются.
 - SMB-подключение с явными учётными данными и FTPS с самоподписанным сертификатом проверены модульными тестами
   (в среде сборки нет домена/SMB-шары и TLS-сервера).
-- Реальное создание VSS-снимков, установка службы в SCM и прогон установщика требуют прав администратора
-  (установщик и скрипты проверены компиляцией и запуском без прав — корректно требуют повышения).
+- Реальное создание VSS-снимков, регистрация/запуск службы в SCM и полный цикл UAC требуют прав администратора.
+  В среде сборки без прав администратора проверены: сборка клиента, 183 теста, синтаксис скриптов под Windows
+  PowerShell 5.1, отказ скриптов с кодом 1 и JSON-результатом, отсутствие регистрации/запуска службы в установщике,
+  а также сквозной тест именованного канала: пользователь без SID группы в маркере входа подключается по явному ACE своего SID
+  после изменения состава группы и обновления ACL службой.
+- Диалог ввода логина/пароля (`Get-Credential`) и фактическая установка службы под обычной учётной записью Windows
+  требуют интерактивного рабочего стола и прав администратора; в среде сборки проверены аргументы запуска PowerShell
+  (`-STA`, без `-NonInteractive`), наличие вызова `Get-Credential` до создания службы и сборка установщика.

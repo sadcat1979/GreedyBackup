@@ -48,6 +48,26 @@ public enum ScheduleKind
     OnDriveConnected = 3,
 }
 
+/// <summary>How chain-count and age limits are combined in retention.</summary>
+public enum RetentionCombineMode
+{
+    /// <summary>Apply both limits: a chain is deleted when it violates either one.</summary>
+    All = 0,
+
+    /// <summary>Apply either limit: a chain is deleted only when it violates both.</summary>
+    Any = 1,
+}
+
+/// <summary>How paths are stored inside an archive.</summary>
+public enum ArchivePathLayout
+{
+    /// <summary>Paths are relative to the common base directory of the archived files.</summary>
+    Relative = 0,
+
+    /// <summary>Absolute paths including the drive letter (7-Zip -spf).</summary>
+    Absolute = 1,
+}
+
 public sealed class ScheduleDto
 {
     public ScheduleKind Kind { get; set; } = ScheduleKind.Daily;
@@ -103,6 +123,8 @@ public sealed class JobDto
     public int KeepChains { get; set; }
     /// <summary>Keep chains for at most this many days (0 = unlimited).</summary>
     public int KeepDays { get; set; }
+    /// <summary>Whether the chain-count and age limits are combined with AND or OR.</summary>
+    public RetentionCombineMode RetentionCombineMode { get; set; } = RetentionCombineMode.All;
     public bool VerifyAfterBackup { get; set; } = true;
     /// <summary>Use SHA-256 to detect changes (slower, more reliable).</summary>
     public bool UseSha256 { get; set; }
@@ -137,6 +159,14 @@ public sealed class BackupPointDto
     public List<string> ArchiveParts { get; set; } = new();
     public string? ArchiveSha256 { get; set; }
     public long? ArchiveSize { get; set; }
+    /// <summary>Path layout used by this point's archive (old points default to Relative).</summary>
+    public ArchivePathLayout ArchiveLayout { get; set; }
+    /// <summary>
+    /// For absolute archives built from a VSS snapshot: original volume root to the mounted
+    /// volume root actually stored in the archive (for example "C:\" -> "Z:\").
+    /// Empty for ordinary archives, whose paths need no translation.
+    /// </summary>
+    public Dictionary<string, string> ArchiveRoots { get; set; } = new();
     public string? Error { get; set; }
     public int FileCount { get; set; }
 }

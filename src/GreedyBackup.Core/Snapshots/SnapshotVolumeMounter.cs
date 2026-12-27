@@ -15,6 +15,7 @@ public static class SnapshotVolumeMounter
 
     private static readonly object Sync = new();
     private static readonly HashSet<char> BusyLetters = new();
+    private static readonly Dictionary<char, string> MountedTargets = new();
 
     /// <summary>
     /// Converts a VSS device object (\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopyN)
@@ -60,6 +61,7 @@ public static class SnapshotVolumeMounter
                 if (DefineDosDevice(DddRawTargetPath, deviceName, target))
                 {
                     BusyLetters.Add(letter);
+                    MountedTargets[letter] = target;
                     return letter;
                 }
             }
@@ -72,7 +74,20 @@ public static class SnapshotVolumeMounter
     {
         lock (Sync)
         {
-            DefineDosDevice(DddRawTargetPath | DddRemoveDefinition | DddExactMatchOnRemove, letter + ":", null);
+            var removed = false;
+            if (MountedTargets.TryGetValue(letter, out var target))
+            {
+                removed = DefineDosDevice(
+                    DddRawTargetPath | DddRemoveDefinition | DddExactMatchOnRemove,
+                    letter + ":",
+                    target);
+            }
+            if (!removed)
+            {
+                // Fall back to removing whatever mapping currently owns the letter.
+                DefineDosDevice(DddRawTargetPath | DddRemoveDefinition, letter + ":", null);
+            }
+            MountedTargets.Remove(letter);
             BusyLetters.Remove(letter);
         }
     }

@@ -10,7 +10,8 @@
       1. dotnet publish службы и клиента (Release, win-x64, self-contained) в installer\staging.
       2. Копирование 7za.exe и License.txt в staging\service.
       3. Компиляция installer\GreedyBackup.iss.
-      4. Результат: dist\GreedyBackup-Setup-<Version>.exe.
+      4. Сборка переносимого архива dist\GreedyBackup-<Version>-win-x64.zip.
+      5. Результаты: dist\GreedyBackup-Setup-<Version>.exe и dist\GreedyBackup-<Version>-win-x64.zip.
 
 .EXAMPLE
     .\build.ps1
@@ -19,7 +20,7 @@
 [CmdletBinding()]
 param(
     [string]$Configuration = 'Release',
-    [string]$Version = '1.0.0',
+    [string]$Version = '1.1.5',
     [string]$Iscc = '',
     [switch]$SkipPublish
 )
@@ -33,6 +34,7 @@ $serviceStaging = Join-Path $stagingDir 'service'
 $clientStaging = Join-Path $stagingDir 'client'
 $distDir = Join-Path $repoRoot 'dist'
 $issFile = Join-Path $installerDir 'GreedyBackup.iss'
+$sevenZip = Join-Path $repoRoot 'third_party\7zip\7za.exe'
 
 function Find-Iscc {
     param([string]$Explicit)
@@ -77,7 +79,6 @@ if (-not $SkipPublish) {
         ('-p:Version={0}' -f $Version), '-o', $clientStaging, '-v', 'q', '--nologo'
     )
 
-    $sevenZip = Join-Path $repoRoot 'third_party\7zip\7za.exe'
     if (-not (Test-Path -LiteralPath $sevenZip)) {
         throw 'Не найден third_party\7zip\7za.exe. Скачайте 7-Zip Extra (см. third_party\7zip\README.md).'
     }
@@ -100,3 +101,50 @@ if (-not (Test-Path -LiteralPath $setup)) {
 }
 $size = (Get-Item -LiteralPath $setup).Length
 Write-Host ("Готово: {0} ({1:N1} МБ)" -f $setup, ($size / 1MB))
+
+if (-not (Test-Path -LiteralPath $sevenZip)) {
+    throw 'Не найден third_party\7zip\7za.exe для сборки переносимого архива.'
+}
+
+$serviceStaged = Join-Path $stagingDir 'service'
+$clientStaged = Join-Path $stagingDir 'client'
+if (-not (Test-Path -LiteralPath $serviceStaged) -or -not (Test-Path -LiteralPath $clientStaged)) {
+    throw 'Нет staging\service или staging\client. Запустите сборку без -SkipPublish.'
+}
+
+Write-Host '== Сборка переносимого архива =='
+$portableDir = Join-Path $stagingDir 'portable'
+if (Test-Path -LiteralPath $portableDir) {
+    Remove-Item -LiteralPath $portableDir -Recurse -Force
+}
+New-Item -ItemType Directory -Path (Join-Path $portableDir 'scripts') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $portableDir 'docs') -Force | Out-Null
+
+Copy-Item -LiteralPath $serviceStaged -Destination (Join-Path $portableDir 'service') -Recurse -Force
+Copy-Item -LiteralPath $clientStaged -Destination (Join-Path $portableDir 'client') -Recurse -Force
+Copy-Item -Path (Join-Path $installerDir 'scripts\*.ps1') -Destination (Join-Path $portableDir 'scripts') -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot 'README.md') -Destination $portableDir -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\THIRD_PARTY_LICENSES.md') -Destination (Join-Path $portableDir 'docs') -Force
+$releaseNotes = Join-Path $repoRoot ("docs\release-notes-{0}.md" -f $Version)
+if (Test-Path -LiteralPath $releaseNotes) {
+    Copy-Item -LiteralPath $releaseNotes -Destination (Join-Path $portableDir 'docs') -Force
+}
+
+$zipPath = Join-Path $distDir ("GreedyBackup-{0}-win-x64.zip" -f $Version)
+if (Test-Path -LiteralPath $zipPath) {
+    Remove-Item -LiteralPath $zipPath -Force
+}
+Push-Location $portableDir
+try {
+    & $sevenZip a -tzip -mx=5 -mmt=on $zipPath '*' | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw ("7za завершился с кодом {0} при сборке {1}" -f $LASTEXITCODE, $zipPath)
+    }
+}
+finally {
+    Pop-Location
+}
+Remove-Item -LiteralPath $portableDir -Recurse -Force
+
+$zipSize = (Get-Item -LiteralPath $zipPath).Length
+Write-Host ("Готово: {0} ({1:N1} МБ)" -f $zipPath, ($zipSize / 1MB))

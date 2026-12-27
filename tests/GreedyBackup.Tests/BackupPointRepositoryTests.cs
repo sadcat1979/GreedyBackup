@@ -71,6 +71,27 @@ public sealed class BackupPointRepositoryTests : IDisposable
         Assert.Equal("Added", manifest[0].ChangeKind);
     }
 
+    [Fact]
+    public void Archive_layout_is_persisted()
+    {
+        var jobs = new JobRepository(_db);
+        var job = new JobDto { Name = "LayoutJob" };
+        jobs.Upsert(job);
+
+        var points = new BackupPointRepository(_db);
+        points.Upsert(new BackupPointDto
+        {
+            Id = "layout",
+            JobId = job.Id,
+            Type = BackupType.Full,
+            StartedUtc = DateTimeOffset.UtcNow,
+            Status = "Completed",
+            ArchiveLayout = ArchivePathLayout.Absolute,
+        });
+
+        Assert.Equal(ArchivePathLayout.Absolute, points.Get("layout")!.ArchiveLayout);
+    }
+
     public void Dispose()
     {
         try

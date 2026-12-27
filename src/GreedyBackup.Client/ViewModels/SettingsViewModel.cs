@@ -15,6 +15,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly ClientSettings _settings;
 
     public ObservableCollection<OptionItem<string>> LanguageOptions { get; } = new();
+    public ServiceManagementViewModel ServiceManagement { get; }
 
     private string _language = "ru";
 
@@ -49,10 +50,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string Version => Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
     public string ConnectionText => Loc.Instance[IsConnected ? "Service_Connected" : "Service_Disconnected"];
 
-    public SettingsViewModel(BackupServiceClient client, ClientSettings settings)
+    public SettingsViewModel(BackupServiceClient client, ClientSettings settings, ServiceManagementViewModel serviceManagement)
     {
         _client = client;
         _settings = settings;
+        ServiceManagement = serviceManagement;
         LanguageOptions.Add(new OptionItem<string>("ru", Loc.Instance["Language_Ru"]));
         LanguageOptions.Add(new OptionItem<string>("en", Loc.Instance["Language_En"]));
 
@@ -91,6 +93,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _language = selected;
         OnPropertyChanged(nameof(Language));
         OnPropertyChanged(nameof(ConnectionText));
+        ServiceManagement.RefreshLocalization();
     }
 
     [RelayCommand]
@@ -99,8 +102,22 @@ public sealed partial class SettingsViewModel : ObservableObject
         IsChecking = true;
         try
         {
+            if (!ServiceManagement.IsRunning)
+            {
+                ServiceManagement.RefreshStatus();
+                if (!ServiceManagement.IsRunning)
+                {
+                    var reason = string.IsNullOrEmpty(ServiceManagement.StatusError)
+                        ? ServiceManagement.StatusText
+                        : ServiceManagement.StatusError!;
+                    SetConnected(false, reason);
+                    return;
+                }
+            }
+
             await _client.GetStatusesAsync();
             SetConnected(true, null);
+            ServiceManagement.RefreshAccess();
         }
         catch (Exception ex)
         {

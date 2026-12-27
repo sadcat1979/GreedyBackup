@@ -176,8 +176,11 @@ public sealed class RestoreEngine
                 }
 
                 var archivedPaths = byPoint[p.Id].Keys.ToList();
-                var baseDir = ArchivePaths.GetCommonBase(archivedPaths)
-                              ?? throw new InvalidOperationException("Cannot determine the archive base directory.");
+                var usesAbsolutePaths = p.ArchiveLayout == ArchivePathLayout.Absolute;
+                var baseDir = usesAbsolutePaths
+                    ? null
+                    : ArchivePaths.GetCommonBase(archivedPaths)
+                      ?? throw new InvalidOperationException("Cannot determine the archive base directory.");
 
                 var pointWork = Path.Combine(workDir, p.Id[..Math.Min(8, p.Id.Length)]);
                 var extractDir = Path.Combine(pointWork, "extract");
@@ -226,7 +229,10 @@ public sealed class RestoreEngine
                 {
                     ct.ThrowIfCancellationRequested();
 
-                    var relative = Path.GetRelativePath(baseDir, file.Path);
+                    var relative = usesAbsolutePaths
+                        ? ArchivePaths.ToExtractedRelativePath(
+                            ArchivePaths.MapArchivePath(file.Path, p.ArchiveRoots))
+                        : Path.GetRelativePath(baseDir!, file.Path);
                     var extractedPath = Path.Combine(extractDir, relative);
                     if (!File.Exists(extractedPath))
                     {

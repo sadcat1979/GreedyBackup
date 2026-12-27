@@ -79,11 +79,30 @@ public sealed class StorageFactoryTests : IDisposable
         job.Targets.Add(target);
 
         var secrets = new SecretStore(_db);
-        secrets.Set(StorageProviderFactory.PasswordSecretName(job, target), "stored-secret");
+        secrets.Set(StorageProviderFactory.PasswordSecretName(target), "stored-secret");
 
         Assert.Equal("stored-secret", _factory.GetPassword(job, target));
 
         target.HasPassword = false;
         Assert.Null(_factory.GetPassword(job, target));
+    }
+
+    [Fact]
+    public void Factory_falls_back_to_legacy_job_scoped_password()
+    {
+        var job = new JobDto { Name = "Legacy" };
+        var target = new StorageTargetDto
+        {
+            Kind = StorageKind.WebDav,
+            Location = "http://127.0.0.1:1/dav/",
+            Username = "u",
+            HasPassword = true,
+        };
+        job.Targets.Add(target);
+
+        var secrets = new SecretStore(_db);
+        secrets.Set(StorageProviderFactory.LegacyPasswordSecretName(job, target), "legacy-secret");
+
+        Assert.Equal("legacy-secret", _factory.GetPassword(job, target));
     }
 }

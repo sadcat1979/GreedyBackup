@@ -9,7 +9,7 @@ public sealed class BackupPointRepository
     private const string SelectColumns = """
         bp.id, bp.job_id, bp.type, bp.parent_id, bp.started_utc, bp.completed_utc, bp.status,
         bp.archive_key, bp.archive_sha256, bp.archive_size, bp.error, bp.archive_parts,
-        bp.file_count
+        bp.file_count, bp.archive_layout, bp.archive_roots
         """;
 
     private readonly Database _db;
@@ -92,8 +92,8 @@ public sealed class BackupPointRepository
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
             INSERT INTO backup_points (id, job_id, type, parent_id, started_utc, completed_utc, status,
-                                       archive_key, archive_sha256, archive_size, error, archive_parts, file_count)
-            VALUES ($id, $jobId, $type, $parentId, $started, $completed, $status, $key, $sha, $size, $error, $parts, $fileCount)
+                                       archive_key, archive_sha256, archive_size, error, archive_parts, file_count, archive_layout, archive_roots)
+            VALUES ($id, $jobId, $type, $parentId, $started, $completed, $status, $key, $sha, $size, $error, $parts, $fileCount, $layout, $roots)
             ON CONFLICT(id) DO UPDATE SET
                 completed_utc = excluded.completed_utc,
                 status = excluded.status,
@@ -102,7 +102,9 @@ public sealed class BackupPointRepository
                 archive_size = excluded.archive_size,
                 error = excluded.error,
                 archive_parts = excluded.archive_parts,
-                file_count = excluded.file_count;
+                file_count = excluded.file_count,
+                archive_layout = excluded.archive_layout,
+                archive_roots = excluded.archive_roots;
             """;
         cmd.Parameters.AddWithValue("$id", point.Id);
         cmd.Parameters.AddWithValue("$jobId", point.JobId);
@@ -118,6 +120,9 @@ public sealed class BackupPointRepository
         cmd.Parameters.AddWithValue("$parts",
             point.ArchiveParts.Count == 0 ? DBNull.Value : JsonSerializer.Serialize(point.ArchiveParts));
         cmd.Parameters.AddWithValue("$fileCount", point.FileCount);
+        cmd.Parameters.AddWithValue("$layout", point.ArchiveLayout.ToString());
+        cmd.Parameters.AddWithValue("$roots",
+            point.ArchiveRoots.Count == 0 ? DBNull.Value : JsonSerializer.Serialize(point.ArchiveRoots));
         cmd.ExecuteNonQuery();
     }
 
@@ -218,5 +223,12 @@ public sealed class BackupPointRepository
             ? new List<string>()
             : JsonSerializer.Deserialize<List<string>>(r.GetString(11)) ?? new List<string>(),
         FileCount = r.GetInt32(12),
+        ArchiveLayout = r.IsDBNull(13)
+            ? ArchivePathLayout.Relative
+            : Enum.Parse<ArchivePathLayout>(r.GetString(13)),
+        ArchiveRoots = r.IsDBNull(14)
+            ? new Dictionary<string, string>()
+            : JsonSerializer.Deserialize<Dictionary<string, string>>(r.GetString(14))
+              ?? new Dictionary<string, string>(),
     };
 }

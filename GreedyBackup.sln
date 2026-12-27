@@ -17,6 +17,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{ED47C1B6
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GreedyBackup.Tests", "tests\GreedyBackup.Tests\GreedyBackup.Tests.csproj", "{7719223C-AACC-4193-BF00-513F034BD5A1}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GreedyBackup.ServiceManagement", "src\GreedyBackup.ServiceManagement\GreedyBackup.ServiceManagement.csproj", "{19B66495-CCF7-474B-96A7-66735D0ED553}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -46,6 +48,10 @@ Global
 		{7719223C-AACC-4193-BF00-513F034BD5A1}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{7719223C-AACC-4193-BF00-513F034BD5A1}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{7719223C-AACC-4193-BF00-513F034BD5A1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{19B66495-CCF7-474B-96A7-66735D0ED553}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{19B66495-CCF7-474B-96A7-66735D0ED553}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{19B66495-CCF7-474B-96A7-66735D0ED553}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{19B66495-CCF7-474B-96A7-66735D0ED553}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{F338B0C4-5C13-4F01-956E-578D52BCAA04} = {FD11CA95-1045-417F-A01D-3DCB16D885E8}
@@ -53,5 +59,6 @@ Global
 		{D83716AD-53CC-4BB0-8A2A-AEA89B0B00B5} = {FD11CA95-1045-417F-A01D-3DCB16D885E8}
 		{2A9A1558-B692-4900-BF0E-31FBB0C7BD73} = {FD11CA95-1045-417F-A01D-3DCB16D885E8}
 		{7719223C-AACC-4193-BF00-513F034BD5A1} = {ED47C1B6-16C2-4ACE-AE6F-34A12867F879}
+		{19B66495-CCF7-474B-96A7-66735D0ED553} = {FD11CA95-1045-417F-A01D-3DCB16D885E8}
 	EndGlobalSection
 EndGlobal

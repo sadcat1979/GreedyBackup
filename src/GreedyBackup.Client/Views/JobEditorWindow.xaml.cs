@@ -13,13 +13,6 @@ public partial class JobEditorWindow : Window
         _vm = vm;
         DataContext = vm;
         vm.RequestClose += result => DialogResult = result;
-        vm.ShowTargetDialog = OpenTargetDialog;
-    }
-
-    private bool OpenTargetDialog(StorageTargetViewModel vm)
-    {
-        var window = new StorageTargetWindow(vm) { Owner = this };
-        return window.ShowDialog() == true;
     }
 
     private void OnArchivePasswordChanged(object sender, RoutedEventArgs e) => _vm.NewPassword = ArchivePasswordBox.Password;

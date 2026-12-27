@@ -12,7 +12,6 @@ public sealed partial class StorageTargetViewModel : ObservableObject
 {
     private readonly BackupServiceClient _client;
 
-    public string JobId { get; }
     public StorageTargetDto Target { get; }
     public bool IsNew { get; }
 
@@ -42,14 +41,12 @@ public sealed partial class StorageTargetViewModel : ObservableObject
 
     public StorageTargetViewModel(
         BackupServiceClient client,
-        string jobId,
         StorageTargetDto target,
         bool isNew,
         string? pendingPassword = null,
         bool removePassword = false)
     {
         _client = client;
-        JobId = jobId;
         Target = target;
         IsNew = isNew;
 
@@ -184,7 +181,7 @@ public sealed partial class StorageTargetViewModel : ObservableObject
         try
         {
             var password = string.IsNullOrEmpty(Password) ? null : Password;
-            var result = await _client.TestStorageAsync(BuildDto(), JobId, password);
+            var result = await _client.TestStorageAsync(BuildDto(), Target.Id, password);
             TestOk = result.Success;
             var prefix = Loc.Instance[result.Success ? "Storage_TestOk" : "Storage_TestFailed"];
             var latency = result.LatencyMs is { } ms ? $" ({ms} ms)" : string.Empty;

@@ -61,4 +61,57 @@ public static class ArchivePaths
         }
         return root0 + string.Join("\\", common);
     }
+
+    /// <summary>
+    /// Maps an absolute path stored with 7-Zip -spf to the path 7-Zip creates on extraction.
+    /// 7-Zip replaces ':' in the drive prefix with '_': "C:\Data\a.txt" -> "C_\Data\a.txt".
+    /// UNC paths are kept relative to the extraction directory.
+    /// </summary>
+    public static string ToExtractedRelativePath(string archivePath)
+    {
+        var normalized = archivePath.Replace('/', '\\');
+        if (normalized.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            return normalized.TrimStart('\\').Replace('\\', Path.DirectorySeparatorChar);
+        }
+
+        if (normalized.Length >= 2 && normalized[1] == ':')
+        {
+            normalized = normalized[0] + "_" + normalized[2..];
+        }
+        return normalized.TrimStart('\\').Replace('\\', Path.DirectorySeparatorChar);
+    }
+
+    /// <summary>
+    /// Translates an original manifest path to the path stored in an absolute archive.
+    /// When files were read from a mounted VSS snapshot, the original drive root (C:\) was
+    /// replaced by the temporary mount root (for example Z:\); the map persisted with the
+    /// backup point records that substitution.
+    /// </summary>
+    public static string MapArchivePath(string originalPath, IReadOnlyDictionary<string, string>? roots)
+    {
+        if (roots is null || roots.Count == 0)
+        {
+            return originalPath;
+        }
+
+        var root = Path.GetPathRoot(originalPath);
+        if (string.IsNullOrEmpty(root))
+        {
+            return originalPath;
+        }
+
+        foreach (var pair in roots)
+        {
+            if (!string.Equals(pair.Key, root, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var remainder = originalPath[root.Length..].TrimStart('\\', '/');
+            return remainder.Length == 0 ? pair.Value : Path.Combine(pair.Value, remainder);
+        }
+
+        return originalPath;
+    }
 }

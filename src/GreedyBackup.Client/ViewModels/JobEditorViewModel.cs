@@ -9,67 +9,28 @@ using GreedyBackup.Contracts.Dto;
 
 namespace GreedyBackup.Client.ViewModels;
 
-/// <summary>Row of the targets list inside the job editor.</summary>
-public sealed partial class StorageTargetItemViewModel : ObservableObject
+/// <summary>Selectable row of the shared storage list inside the job editor.</summary>
+public sealed partial class StorageSelectionItemViewModel : ObservableObject
 {
     public StorageTargetDto Target { get; }
 
-    [ObservableProperty] private string? _newPassword;
-    [ObservableProperty] private bool _removePassword;
+    [ObservableProperty] private bool _isSelected;
 
-    public StorageTargetItemViewModel(StorageTargetDto target) => Target = target;
+    public StorageSelectionItemViewModel(StorageTargetDto target, bool isSelected)
+    {
+        Target = target;
+        _isSelected = isSelected;
+    }
 
     public string Name => Target.Name;
     public string KindText => Loc.Instance[$"Kind_{Target.Kind}"];
     public string Location => Target.Location;
-    public bool HasPassword => !string.IsNullOrEmpty(NewPassword) || (Target.HasPassword && !RemovePassword);
-    public string PasswordText => Loc.Instance[HasPassword ? "Editor_PasswordYes" : "Editor_PasswordNo"];
+    public string Details => $"{KindText} · {Location}";
 
-    public void Apply(StorageTargetViewModel vm)
+    public void RefreshLocalization()
     {
-        Target.Kind = vm.Kind;
-        Target.Name = vm.Name.Trim();
-        Target.Location = vm.Location.Trim();
-        Target.Domain = string.IsNullOrWhiteSpace(vm.Domain) ? null : vm.Domain.Trim();
-        Target.Username = string.IsNullOrWhiteSpace(vm.Username) ? null : vm.Username.Trim();
-        Target.UsePassiveMode = vm.UsePassiveMode;
-        Target.AllowSelfSignedCertificate = vm.AllowSelfSigned;
-        Target.ThrottleKbps = Math.Max(0, vm.ThrottleKbps);
-        Target.TimeoutSeconds = Math.Max(5, vm.TimeoutSeconds);
-        Target.RetryCount = Math.Max(1, vm.RetryCount);
-
-        if (!string.IsNullOrEmpty(vm.Password))
-        {
-            NewPassword = vm.Password;
-            RemovePassword = false;
-        }
-        else if (vm.RemovePassword)
-        {
-            NewPassword = null;
-            RemovePassword = true;
-        }
-        Refresh();
-    }
-
-    public void Refresh()
-    {
-        OnPropertyChanged(nameof(Name));
         OnPropertyChanged(nameof(KindText));
-        OnPropertyChanged(nameof(Location));
-        OnPropertyChanged(nameof(HasPassword));
-        OnPropertyChanged(nameof(PasswordText));
-    }
-
-    partial void OnNewPasswordChanged(string? value)
-    {
-        OnPropertyChanged(nameof(HasPassword));
-        OnPropertyChanged(nameof(PasswordText));
-    }
-
-    partial void OnRemovePasswordChanged(bool value)
-    {
-        OnPropertyChanged(nameof(HasPassword));
-        OnPropertyChanged(nameof(PasswordText));
+        OnPropertyChanged(nameof(Details));
     }
 }
 
@@ -93,7 +54,7 @@ public sealed partial class JobEditorViewModel : ObservableObject
     public IReadOnlyList<string> DriveRoots { get; }
     public ObservableCollection<DayOption> Days { get; } = new();
     public ObservableCollection<string> Sources { get; } = new();
-    public ObservableCollection<StorageTargetItemViewModel> Targets { get; } = new();
+    public ObservableCollection<StorageSelectionItemViewModel> AvailableStorages { get; } = new();
 
     [ObservableProperty] private string _name = string.Empty;
     [ObservableProperty] private string _includeMasks = string.Empty;
@@ -115,22 +76,23 @@ public sealed partial class JobEditorViewModel : ObservableObject
     [ObservableProperty] private bool _clearPassword;
     [ObservableProperty] private int _keepChains;
     [ObservableProperty] private int _keepDays;
+    [ObservableProperty] private RetentionCombineMode _retentionCombineMode;
     [ObservableProperty] private string? _selectedSource;
-    [ObservableProperty] private StorageTargetItemViewModel? _selectedTarget;
     [ObservableProperty] private string? _validationError;
-    [ObservableProperty] private string? _testMessage;
-    [ObservableProperty] private bool? _testOk;
     [ObservableProperty] private bool _isSaving;
+
+    public IReadOnlyList<OptionItem<RetentionCombineMode>> RetentionModeOptions { get; }
 
     /// <summary>New archive password typed by the user; sent to the service only when saving.</summary>
     public string NewPassword { get; set; } = string.Empty;
 
-    /// <summary>Set by the editor window: opens the storage target dialog, returns true on OK.</summary>
-    public Func<StorageTargetViewModel, bool>? ShowTargetDialog { get; set; }
-
     public event Action<bool>? RequestClose;
 
-    public JobEditorViewModel(BackupServiceClient client, JobDto? source)
+    public JobEditorViewModel(
+        BackupServiceClient client,
+        JobDto? source,
+        IReadOnlyList<StorageTargetDto>? availableStorages = null,
+        IReadOnlyList<string>? existingJobNames = null)
     {
         _client = client;
         IsNew = source is null;
@@ -152,8 +114,11 @@ public sealed partial class JobEditorViewModel : ObservableObject
         {
             new(ScheduleKind.Daily, Loc.Instance["Schedule_Daily"]),
             new(ScheduleKind.Weekly, Loc.Instance["Schedule_Weekly"]),
-            new(ScheduleKind.AtStartup, Loc.Instance["Schedule_AtStartup"]),
-            new(ScheduleKind.OnDriveConnected, Loc.Instance["Schedule_OnDriveConnected"]),
+        };
+        RetentionModeOptions = new List<OptionItem<RetentionCombineMode>>
+        {
+            new(RetentionCombineMode.All, Loc.Instance["Retention_Mode_All"]),
+            new(RetentionCombineMode.Any, Loc.Instance["Retention_Mode_Any"]),
         };
         DictionaryOptions = new[] { 16, 32, 64, 128, 256 }
             .Select(v => new OptionItem<int>(v, v.ToString(CultureInfo.InvariantCulture)))
@@ -162,13 +127,20 @@ public sealed partial class JobEditorViewModel : ObservableObject
 
         var schedule = _source.Schedule ?? new ScheduleDto();
 
-        _name = _source.Name;
+        _name = IsNew
+            ? SuggestDefaultName(Loc.Instance["Editor_DefaultNamePrefix"], existingJobNames ?? Array.Empty<string>())
+            : _source.Name;
         _includeMasks = string.Join("; ", _source.IncludeMasks);
         _excludeMasks = string.Join("; ", _source.ExcludeMasks);
         _type = _source.Type;
         _vssMode = _source.VssMode;
         _fullEvery = _source.FullEveryIncrementals;
         _scheduleKind = schedule.Kind;
+        if (_scheduleKind is not (ScheduleKind.Daily or ScheduleKind.Weekly))
+        {
+            // "At service startup" and "When a drive is connected" are no longer offered.
+            _scheduleKind = ScheduleKind.Daily;
+        }
         _timeText = schedule.Time.ToString("HH:mm", CultureInfo.InvariantCulture);
         _driveRoot = DriveRoots.Contains(schedule.DriveRoot ?? string.Empty) ? schedule.DriveRoot! : DriveRoots[0];
         _compressionLevel = Math.Clamp(_source.CompressionLevel, 0, 9);
@@ -181,14 +153,21 @@ public sealed partial class JobEditorViewModel : ObservableObject
         _hasArchivePassword = _source.HasArchivePassword;
         _keepChains = _source.KeepChains;
         _keepDays = _source.KeepDays;
+        _retentionCombineMode = _source.RetentionCombineMode;
 
         foreach (var src in _source.Sources)
         {
             Sources.Add(src);
         }
-        foreach (var target in _source.Targets)
+        var selectedIds = _source.Targets.Select(t => t.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var storage in availableStorages ?? Array.Empty<StorageTargetDto>())
         {
-            Targets.Add(new StorageTargetItemViewModel(target));
+            AvailableStorages.Add(new StorageSelectionItemViewModel(storage, selectedIds.Contains(storage.Id)));
+        }
+        foreach (var legacy in _source.Targets.Where(t => !AvailableStorages.Any(s => s.Target.Id == t.Id)))
+        {
+            // Keep a legacy destination selectable even if it has not reached the shared list yet.
+            AvailableStorages.Add(new StorageSelectionItemViewModel(legacy, true));
         }
         foreach (var day in new[]
                  {
@@ -205,9 +184,10 @@ public sealed partial class JobEditorViewModel : ObservableObject
     public bool IsDailyOrWeekly => ScheduleKind is ScheduleKind.Daily or ScheduleKind.Weekly;
     public bool IsWeekly => ScheduleKind == ScheduleKind.Weekly;
     public bool IsDrive => ScheduleKind == ScheduleKind.OnDriveConnected;
+    public bool ShowFullEvery => Type == BackupType.Incremental;
+    public bool HasAvailableStorages => AvailableStorages.Count > 0;
+    public bool ShowNoStorages => !HasAvailableStorages;
     public bool HasSelectedSource => SelectedSource is not null;
-    public bool HasSelectedTarget => SelectedTarget is not null;
-    public bool TestMessageVisible => !string.IsNullOrEmpty(TestMessage);
     public bool ShowClearPassword => HasArchivePassword;
     public string PasswordStatus => Loc.Instance[ClearPassword ? "Editor_PasswordNotSet" : HasArchivePassword ? "Editor_PasswordSet" : "Editor_PasswordNotSet"];
     public bool ValidationVisible => !string.IsNullOrEmpty(ValidationError);
@@ -222,10 +202,8 @@ public sealed partial class JobEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(IsDrive));
     }
 
+    partial void OnTypeChanged(BackupType value) => OnPropertyChanged(nameof(ShowFullEvery));
     partial void OnSelectedSourceChanged(string? value) => OnPropertyChanged(nameof(HasSelectedSource));
-    partial void OnSelectedTargetChanged(StorageTargetItemViewModel? value) => OnPropertyChanged(nameof(HasSelectedTarget));
-
-    partial void OnTestMessageChanged(string? value) => OnPropertyChanged(nameof(TestMessageVisible));
 
     partial void OnHasArchivePasswordChanged(bool value)
     {
@@ -285,92 +263,6 @@ public sealed partial class JobEditorViewModel : ObservableObject
         SelectedSource = Sources.Count == 0 ? null : Sources[Math.Min(index, Sources.Count - 1)];
     }
 
-    // ----- targets -----
-
-    [RelayCommand]
-    private void AddTarget()
-    {
-        if (ShowTargetDialog is null)
-        {
-            return;
-        }
-
-        var target = new StorageTargetDto
-        {
-            Id = Guid.NewGuid().ToString("N"),
-            Kind = StorageKind.LocalFolder,
-            Name = Loc.Instance["Kind_LocalFolder"],
-        };
-        var vm = new StorageTargetViewModel(_client, JobId, target, isNew: true);
-        if (!ShowTargetDialog(vm))
-        {
-            return;
-        }
-
-        var item = new StorageTargetItemViewModel(new StorageTargetDto { Id = target.Id });
-        item.Apply(vm);
-        Targets.Add(item);
-        SelectedTarget = item;
-        TestMessage = null;
-    }
-
-    [RelayCommand]
-    private void EditTarget()
-    {
-        if (SelectedTarget is null || ShowTargetDialog is null)
-        {
-            return;
-        }
-
-        var vm = new StorageTargetViewModel(
-            _client,
-            JobId,
-            SelectedTarget.Target,
-            isNew: false,
-            SelectedTarget.NewPassword,
-            SelectedTarget.RemovePassword);
-        if (ShowTargetDialog(vm))
-        {
-            SelectedTarget.Apply(vm);
-            TestMessage = null;
-        }
-    }
-
-    [RelayCommand]
-    private void RemoveTarget()
-    {
-        if (SelectedTarget is null)
-        {
-            return;
-        }
-        var index = Targets.IndexOf(SelectedTarget);
-        Targets.Remove(SelectedTarget);
-        SelectedTarget = Targets.Count == 0 ? null : Targets[Math.Min(index, Targets.Count - 1)];
-    }
-
-    [RelayCommand]
-    private async Task TestTargetAsync()
-    {
-        var item = SelectedTarget;
-        if (item is null)
-        {
-            return;
-        }
-
-        TestMessage = Loc.Instance["Editor_TestRunning"];
-        TestOk = null;
-        var vm = new StorageTargetViewModel(
-            _client,
-            JobId,
-            item.Target,
-            isNew: false,
-            item.NewPassword,
-            item.RemovePassword);
-        await vm.TestCommand.ExecuteAsync(null);
-        TestOk = vm.TestOk;
-        TestMessage = vm.TestMessage ?? vm.ValidationError;
-    }
-
     // ----- save / cancel -----
 
     [RelayCommand]
@@ -394,18 +286,6 @@ public sealed partial class JobEditorViewModel : ObservableObject
             else if (ClearPassword)
             {
                 await _client.SetArchivePasswordAsync(saved.Id, null);
-            }
-
-            foreach (var item in Targets)
-            {
-                if (!string.IsNullOrEmpty(item.NewPassword))
-                {
-                    await _client.SetStoragePasswordAsync(saved.Id, item.Target.Id, item.NewPassword);
-                }
-                else if (item.RemovePassword)
-                {
-                    await _client.SetStoragePasswordAsync(saved.Id, item.Target.Id, null);
-                }
             }
 
             RequestClose?.Invoke(true);
@@ -433,7 +313,7 @@ public sealed partial class JobEditorViewModel : ObservableObject
         {
             return Loc.Instance["Editor_ValidationSources"];
         }
-        if (Targets.Count == 0)
+        if (!AvailableStorages.Any(s => s.IsSelected))
         {
             return Loc.Instance["Editor_ValidationTargets"];
         }
@@ -469,12 +349,10 @@ public sealed partial class JobEditorViewModel : ObservableObject
         dto.Type = Type;
         dto.VssMode = VssMode;
         dto.Schedule = schedule;
-        dto.Targets = Targets.Select(t =>
-        {
-            var copy = CloneTarget(t.Target);
-            copy.HasPassword = t.HasPassword;
-            return copy;
-        }).ToList();
+        dto.Targets = AvailableStorages
+            .Where(s => s.IsSelected)
+            .Select(s => CloneTarget(s.Target))
+            .ToList();
         dto.CompressionLevel = Math.Clamp(CompressionLevel, 0, 9);
         dto.Threads = Math.Max(0, ParseInt(ThreadsText));
         dto.DictionarySizeMb = DictionarySizeMb;
@@ -482,10 +360,26 @@ public sealed partial class JobEditorViewModel : ObservableObject
         dto.EncryptFileNames = EncryptNames;
         dto.VerifyAfterBackup = VerifyAfterBackup;
         dto.UseSha256 = UseSha256;
-        dto.FullEveryIncrementals = Math.Max(0, FullEvery);
+        dto.FullEveryIncrementals = Type == BackupType.Full ? 0 : Math.Max(0, FullEvery);
         dto.KeepChains = Math.Max(0, KeepChains);
         dto.KeepDays = Math.Max(0, KeepDays);
+        dto.RetentionCombineMode = RetentionCombineMode;
         return dto;
+    }
+
+    /// <summary>First free name from "NewJob1", "NewJob2", ... (case-insensitive).</summary>
+    public static string SuggestDefaultName(string prefix, IEnumerable<string> existingNames)
+    {
+        var names = existingNames.ToHashSet(StringComparer.CurrentCultureIgnoreCase);
+        for (var i = 1; i < int.MaxValue; i++)
+        {
+            var candidate = prefix + i.ToString(CultureInfo.InvariantCulture);
+            if (!names.Contains(candidate))
+            {
+                return candidate;
+            }
+        }
+        return prefix + Guid.NewGuid().ToString("N");
     }
 
     private static List<string> SplitMasks(string? text)

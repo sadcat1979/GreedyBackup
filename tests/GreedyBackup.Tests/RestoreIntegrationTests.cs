@@ -38,7 +38,14 @@ public sealed class RestoreIntegrationTests : IDisposable
     private JobRunner CreateRunner()
     {
         var snapshots = new SnapshotManager(new StubSnapshotProvider { Factory = _ => new StubSnapshotSet() });
-        return new JobRunner(_db, snapshots, new SevenZipArchiver(), CreateFactory(), new JobStatusRegistry(), _sevenZip!);
+        return new JobRunner(
+            _db,
+            snapshots,
+            new SevenZipArchiver(),
+            CreateFactory(),
+            new JobStatusRegistry(),
+            _sevenZip!,
+            _temp.Combine("work"));
     }
 
     private RestoreEngine CreateEngine()
@@ -370,5 +377,183 @@ public sealed class RestoreIntegrationTests : IDisposable
         var restored = Path.Combine(restoreDir, RestoreEngine.ToTargetRelativePath(source), "a.txt");
         Assert.Equal(1, outcome.RestoredFiles);
         Assert.Equal("from-webdav", File.ReadAllText(restored));
+    }
+
+    [Fact]
+    public async Task Full_backup_and_restore_support_sources_on_multiple_drives()
+    {
+        if (_sevenZip is null) return;
+
+        var sourceC = _temp.Combine("source-c");
+        Directory.CreateDirectory(sourceC);
+        File.WriteAllText(Path.Combine(sourceC, "c.txt"), "content-c");
+        var otherRoot = DriveInfo.GetDrives()
+            .FirstOrDefault(d => d.IsReady
+                && !string.Equals(d.RootDirectory.FullName, Path.GetPathRoot(sourceC), StringComparison.OrdinalIgnoreCase));
+        if (otherRoot is null)
+        {
+            return; // A single-drive machine has no second root to test.
+        }
+
+        var otherDir = Path.Combine(otherRoot.RootDirectory.FullName, "GreedyBackupTests_" + Guid.NewGuid().ToString("N"));
+        var sourceD = Path.Combine(otherDir, "source-d");
+        Directory.CreateDirectory(sourceD);
+        File.WriteAllText(Path.Combine(sourceD, "d.txt"), "content-d");
+        try
+        {
+            var job = CreateJob(sourceC, _temp.Combine("target"), j =>
+            {
+                j.Type = BackupType.Full;
+                j.Sources.Add(sourceD);
+            });
+
+            Assert.Equal(JobRunState.Completed, await CreateRunner().RunAsync(job.Id, CancellationToken.None));
+            var point = _points.GetByJob(job.Id).Single();
+            Assert.Equal(ArchivePathLayout.Absolute, point.ArchiveLayout);
+
+            var restoreDir = _temp.Combine("restore-multi");
+            var outcome = await CreateEngine().RestoreAsync(new RestoreRequestDto
+            {
+                JobId = job.Id,
+                BackupPointId = point.Id,
+                TargetDirectory = restoreDir,
+                ConflictPolicy = ConflictPolicy.Overwrite,
+            });
+
+            Assert.Equal(2, outcome.TotalFiles);
+            Assert.Equal(2, outcome.RestoredFiles);
+            Assert.Equal(0, outcome.SkippedFiles);
+            Assert.Equal(
+                "content-c",
+                File.ReadAllText(Path.Combine(restoreDir, RestoreEngine.ToTargetRelativePath(sourceC), "c.txt")));
+            Assert.Equal(
+                "content-d",
+                File.ReadAllText(Path.Combine(restoreDir, RestoreEngine.ToTargetRelativePath(sourceD), "d.txt")));
+        }
+        finally
+        {
+            Directory.Delete(otherDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Vss_mount_letters_are_recorded_and_restore_translates_original_roots()
+    {
+        if (_sevenZip is null) return;
+
+        var rootC = SnapshotPathMapper.NormalizeVolumeRoot(Path.GetPathRoot(_temp.Root)!);
+        var other = DriveInfo.GetDrives().FirstOrDefault(d =>
+            d.IsReady
+            && !string.Equals(d.RootDirectory.FullName, rootC, StringComparison.OrdinalIgnoreCase)
+            && d.DriveType == DriveType.Fixed
+            && string.Equals(d.DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase));
+        if (other is null) return;
+        var rootD = SnapshotPathMapper.NormalizeVolumeRoot(other.RootDirectory.FullName);
+        if (!VolumeInspector.IsSupported(rootC) || !VolumeInspector.IsSupported(rootD)) return;
+
+        // Simulate two VSS mounts: C is readable through D:\ and D through C:\.
+        // The mirror trees use the same relative paths as the real sources.
+        var id = "GreedyBackupTests_" + Guid.NewGuid().ToString("N");
+        var parentRel = Path.Combine("Users", Environment.UserName, "AppData", "Local", "Temp", id);
+        var sourceC = Path.Combine(rootC, parentRel, "source-c");
+        var sourceD = Path.Combine(rootD, parentRel, "source-d");
+        var mirrorC = Path.Combine(rootD, parentRel, "source-c");
+        var mirrorD = Path.Combine(rootC, parentRel, "source-d");
+        Directory.CreateDirectory(sourceC);
+        Directory.CreateDirectory(sourceD);
+        Directory.CreateDirectory(mirrorC);
+        Directory.CreateDirectory(mirrorD);
+        File.WriteAllText(Path.Combine(sourceC, "c.txt"), "mirror-c");
+        File.WriteAllText(Path.Combine(sourceD, "d.txt"), "mirror-d");
+        File.WriteAllText(Path.Combine(mirrorC, "c.txt"), "mirror-c");
+        File.WriteAllText(Path.Combine(mirrorD, "d.txt"), "mirror-d");
+
+        try
+        {
+            var set = new StubSnapshotSet
+            {
+                VolumeSnapshots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [rootC] = rootD.TrimEnd('\\'),
+                    [rootD] = rootC.TrimEnd('\\'),
+                },
+            };
+            var snapshots = new SnapshotManager(
+                new StubSnapshotProvider { Factory = _ => set },
+                canCreateSnapshots: () => true);
+            var runner = new JobRunner(
+                _db,
+                snapshots,
+                new SevenZipArchiver(),
+                CreateFactory(),
+                new JobStatusRegistry(),
+                _sevenZip!,
+                _temp.Combine("work"));
+            var job = CreateJob(sourceC, _temp.Combine("target"), j =>
+            {
+                j.Type = BackupType.Full;
+                j.VssMode = VssMode.Always;
+                j.Sources.Add(sourceD);
+            });
+
+            Assert.Equal(JobRunState.Completed, await runner.RunAsync(job.Id, CancellationToken.None));
+            var point = _points.GetByJob(job.Id).Single();
+            Assert.Equal(ArchivePathLayout.Absolute, point.ArchiveLayout);
+            Assert.Equal(rootD, point.ArchiveRoots[rootC]);
+            Assert.Equal(rootC, point.ArchiveRoots[rootD]);
+
+            var restoreDir = _temp.Combine("restore-vss-map");
+            var outcome = await CreateEngine().RestoreAsync(new RestoreRequestDto
+            {
+                JobId = job.Id,
+                BackupPointId = point.Id,
+                TargetDirectory = restoreDir,
+                ConflictPolicy = ConflictPolicy.Overwrite,
+            });
+
+            Assert.Equal(2, outcome.TotalFiles);
+            Assert.Equal(2, outcome.RestoredFiles);
+            Assert.Equal(0, outcome.SkippedFiles);
+            Assert.Equal(
+                "mirror-c",
+                File.ReadAllText(Path.Combine(restoreDir, RestoreEngine.ToTargetRelativePath(sourceC), "c.txt")));
+            Assert.Equal(
+                "mirror-d",
+                File.ReadAllText(Path.Combine(restoreDir, RestoreEngine.ToTargetRelativePath(sourceD), "d.txt")));
+        }
+        finally
+        {
+            Directory.Delete(Path.Combine(rootC, parentRel), recursive: true);
+            Directory.Delete(Path.Combine(rootD, parentRel), recursive: true);
+            PruneEmptyParents(Path.GetDirectoryName(Path.Combine(rootC, parentRel))!, rootC);
+            PruneEmptyParents(Path.GetDirectoryName(Path.Combine(rootD, parentRel))!, rootD);
+        }
+    }
+
+    private static void PruneEmptyParents(string directory, string stopAt)
+    {
+        var stop = Path.GetFullPath(stopAt).TrimEnd('\\');
+        var current = Path.GetFullPath(directory).TrimEnd('\\');
+        while (!string.Equals(current, stop, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                if (!Directory.Exists(current) || Directory.EnumerateFileSystemEntries(current).Any())
+                {
+                    break;
+                }
+                Directory.Delete(current);
+                var parent = Path.GetDirectoryName(current);
+                if (parent is null)
+                {
+                    break;
+                }
+                current = parent.TrimEnd('\\');
+            }
+            catch
+            {
+                break;
+            }
+        }
     }
 }

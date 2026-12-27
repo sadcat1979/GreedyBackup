@@ -165,4 +165,35 @@ public sealed partial class LogsViewModel : ObservableObject
             IsLoading = false;
         }
     }
+
+    [RelayCommand]
+    private async Task ClearAsync()
+    {
+        var answer = System.Windows.MessageBox.Show(
+            Loc.Instance["Logs_ClearConfirm"],
+            Loc.Instance["App_Title"],
+            System.Windows.MessageBoxButton.YesNo,
+            System.Windows.MessageBoxImage.Question);
+        if (answer != System.Windows.MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        try
+        {
+            Error = null;
+            await _client.ClearLogsAsync();
+            Entries.Clear();
+            IsEmpty = true;
+        }
+        catch (Exception ex)
+        {
+            Error = ex.Message;
+            System.Windows.MessageBox.Show(
+                ex.Message,
+                Loc.Instance["Common_ErrorTitle"],
+                System.Windows.MessageBoxButton.OK,
+                System.Windows.MessageBoxImage.Warning);
+        }
+    }
 }

@@ -50,6 +50,8 @@ public sealed class Database
 
         // Migrations for databases created by earlier builds.
         EnsureColumn(connection, "backup_points", "file_count", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumn(connection, "backup_points", "archive_layout", "TEXT NOT NULL DEFAULT 'Relative'");
+        EnsureColumn(connection, "backup_points", "archive_roots", "TEXT NULL");
     }
 
     private static void EnsureColumn(SqliteConnection connection, string table, string column, string definition)
@@ -116,6 +118,14 @@ public sealed class Database
         CREATE TABLE IF NOT EXISTS secrets (
             name        TEXT PRIMARY KEY,
             protected   BLOB NOT NULL,
+            updated_utc TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS storages (
+            id          TEXT PRIMARY KEY,
+            name        TEXT NOT NULL,
+            config_json TEXT NOT NULL,
+            created_utc TEXT NOT NULL,
             updated_utc TEXT NOT NULL
         );
 

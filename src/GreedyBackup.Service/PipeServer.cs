@@ -5,70 +5,191 @@ using System.Security.Principal;
 using System.Text.Json;
 using GreedyBackup.Contracts;
 using GreedyBackup.Contracts.Dto;
+using GreedyBackup.ServiceManagement;
 using Serilog;
 
 namespace GreedyBackup.Service;
 
 /// <summary>
-/// Named Pipe server with an ACL: LocalSystem, Administrators and the local GreedyBackupUsers
-/// group may connect; everyone else is rejected by the OS.
+/// Named Pipe server with an ACL: LocalSystem, Administrators, the local GreedyBackupUsers group
+/// and its direct members (by their own SID) may connect; everyone else is rejected by the OS.
+/// The ACL is refreshed when the group membership changes.
 /// </summary>
 public sealed class PipeServer
 {
     private readonly IBackupServiceApi _api;
     private readonly string _pipeName;
     private readonly bool _useAcl;
+    private readonly string _usersGroupName;
+    private readonly Func<string, IReadOnlyList<SecurityIdentifier>> _groupMemberProvider;
+    private readonly TimeSpan _aclRefreshInterval;
+    private readonly object _waitGate = new();
+    private CancellationTokenSource? _waitCts;
     private readonly ILogger _log = Log.ForContext<PipeServer>();
 
-    public PipeServer(IBackupServiceApi api, string pipeName = IpcConstants.PipeName, bool useAcl = true)
+    public PipeServer(
+        IBackupServiceApi api,
+        string pipeName = IpcConstants.PipeName,
+        bool useAcl = true,
+        string usersGroupName = IpcConstants.UsersGroupName,
+        Func<string, IReadOnlyList<SecurityIdentifier>>? groupMemberProvider = null,
+        TimeSpan? aclRefreshInterval = null)
     {
         _api = api;
         _pipeName = pipeName;
         _useAcl = useAcl;
+        _usersGroupName = usersGroupName;
+        _groupMemberProvider = groupMemberProvider ?? LocalGroupMembership.GetMemberSids;
+        _aclRefreshInterval = aclRefreshInterval ?? TimeSpan.FromSeconds(1);
     }
 
     public async Task RunAsync(CancellationToken ct)
     {
-        var security = _useAcl ? BuildPipeSecurity() : null;
-
-        while (!ct.IsCancellationRequested)
+        using var watchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var watchTask = _useAcl ? WatchGroupMembershipAsync(watchCts.Token) : Task.CompletedTask;
+        try
         {
-            NamedPipeServerStream? pipe = null;
+            while (!ct.IsCancellationRequested)
+            {
+                var security = _useAcl ? BuildPipeSecurity() : null;
+                NamedPipeServerStream? pipe = null;
+                using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                lock (_waitGate)
+                {
+                    _waitCts = waitCts;
+                }
+
+                try
+                {
+                    pipe = security is null
+                        ? new NamedPipeServerStream(
+                            _pipeName,
+                            PipeDirection.InOut,
+                            NamedPipeServerStream.MaxAllowedServerInstances,
+                            PipeTransmissionMode.Byte,
+                            PipeOptions.Asynchronous)
+                        : NamedPipeServerStreamAcl.Create(
+                            _pipeName,
+                            PipeDirection.InOut,
+                            NamedPipeServerStream.MaxAllowedServerInstances,
+                            PipeTransmissionMode.Byte,
+                            PipeOptions.Asynchronous,
+                            inBufferSize: 0,
+                            outBufferSize: 0,
+                            pipeSecurity: security);
+
+                    await pipe.WaitForConnectionAsync(waitCts.Token).ConfigureAwait(false);
+                    var accepted = pipe;
+                    pipe = null; // ownership transferred to the handler
+                    _ = Task.Run(() => HandleClientAsync(accepted, ct), CancellationToken.None);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    // Group membership changed while waiting: recreate the listener with a fresh ACL.
+                    pipe?.Dispose();
+                }
+                catch (OperationCanceledException)
+                {
+                    pipe?.Dispose();
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _log.Error(ex, "Pipe server loop error.");
+                    pipe?.Dispose();
+                    try
+                    {
+                        await Task.Delay(500, ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                }
+                finally
+                {
+                    lock (_waitGate)
+                    {
+                        if (ReferenceEquals(_waitCts, waitCts))
+                        {
+                            _waitCts = null;
+                        }
+                    }
+                }
+            }
+        }
+        finally
+        {
+            watchCts.Cancel();
             try
             {
-                pipe = security is null
-                    ? new NamedPipeServerStream(
-                        _pipeName,
-                        PipeDirection.InOut,
-                        NamedPipeServerStream.MaxAllowedServerInstances,
-                        PipeTransmissionMode.Byte,
-                        PipeOptions.Asynchronous)
-                    : NamedPipeServerStreamAcl.Create(
-                        _pipeName,
-                        PipeDirection.InOut,
-                        NamedPipeServerStream.MaxAllowedServerInstances,
-                        PipeTransmissionMode.Byte,
-                        PipeOptions.Asynchronous,
-                        inBufferSize: 0,
-                        outBufferSize: 0,
-                        pipeSecurity: security);
-
-                await pipe.WaitForConnectionAsync(ct).ConfigureAwait(false);
-                var accepted = pipe;
-                pipe = null; // ownership transferred to the handler
-                _ = Task.Run(() => HandleClientAsync(accepted, ct), CancellationToken.None);
+                await watchTask.ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
-                pipe?.Dispose();
-                break;
+                // Normal watcher shutdown.
             }
             catch (Exception ex)
             {
-                _log.Error(ex, "Pipe server loop error.");
-                pipe?.Dispose();
-                await Task.Delay(500, ct).ConfigureAwait(false);
+                _log.Warning(ex, "Pipe ACL watcher stopped with an error.");
             }
+        }
+    }
+
+    private async Task WatchGroupMembershipAsync(CancellationToken ct)
+    {
+        var previous = GetMemberSignature();
+        while (!ct.IsCancellationRequested)
+        {
+            await Task.Delay(_aclRefreshInterval, ct).ConfigureAwait(false);
+            var current = GetMemberSignature();
+            if (string.Equals(previous, current, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            previous = current;
+            _log.Information("Membership of {Group} changed; refreshing the named pipe ACL.", _usersGroupName);
+            lock (_waitGate)
+            {
+                try
+                {
+                    _waitCts?.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The waiting loop has already moved on and will rebuild the ACL itself.
+                }
+            }
+        }
+    }
+
+    private string GetMemberSignature()
+    {
+        try
+        {
+            return string.Join(
+                ";",
+                GetMemberSids()
+                    .Select(sid => sid.Value)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(value => value, StringComparer.Ordinal));
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private IReadOnlyList<SecurityIdentifier> GetMemberSids()
+    {
+        try
+        {
+            return _groupMemberProvider(_usersGroupName) ?? Array.Empty<SecurityIdentifier>();
+        }
+        catch
+        {
+            return Array.Empty<SecurityIdentifier>();
         }
     }
 
@@ -122,6 +243,16 @@ public sealed class PipeServer
                     await _api.DeleteJobAsync(ArgString(request, 0), ct).ConfigureAwait(false);
                     result = null;
                     break;
+                case "GetStorages":
+                    result = await _api.GetStoragesAsync(ct).ConfigureAwait(false);
+                    break;
+                case "SaveStorage":
+                    result = await _api.SaveStorageAsync(Arg<StorageTargetDto>(request, 0), ct).ConfigureAwait(false);
+                    break;
+                case "DeleteStorage":
+                    await _api.DeleteStorageAsync(ArgString(request, 0), ct).ConfigureAwait(false);
+                    result = null;
+                    break;
                 case "StartJob":
                     await _api.StartJobAsync(ArgString(request, 0), ct).ConfigureAwait(false);
                     result = null;
@@ -154,6 +285,10 @@ public sealed class PipeServer
                         ArgNullableString(request, 3),
                         ct).ConfigureAwait(false);
                     break;
+                case "ClearLogs":
+                    await _api.ClearLogsAsync(ct).ConfigureAwait(false);
+                    result = null;
+                    break;
                 case "TestStorage":
                     result = await _api.TestStorageAsync(
                         Arg<StorageTargetDto>(request, 0),
@@ -166,7 +301,7 @@ public sealed class PipeServer
                     result = null;
                     break;
                 case "SetStoragePassword":
-                    await _api.SetStoragePasswordAsync(ArgString(request, 0), ArgString(request, 1), ArgNullableString(request, 2), ct).ConfigureAwait(false);
+                    await _api.SetStoragePasswordAsync(ArgString(request, 0), ArgNullableString(request, 1), ct).ConfigureAwait(false);
                     result = null;
                     break;
                 case "GetRestoreFiles":
@@ -237,42 +372,50 @@ public sealed class PipeServer
             : 0;
     }
 
-    private static PipeSecurity BuildPipeSecurity()
+    private PipeSecurity BuildPipeSecurity()
     {
         var security = new PipeSecurity();
+        var added = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        security.AddAccessRule(new PipeAccessRule(
-            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
-            PipeAccessRights.FullControl,
-            AccessControlType.Allow));
-
-        security.AddAccessRule(new PipeAccessRule(
-            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
-            PipeAccessRights.FullControl,
-            AccessControlType.Allow));
-
-        if (TryGetGroupSid(IpcConstants.UsersGroupName, out var groupSid))
+        void Allow(SecurityIdentifier sid, PipeAccessRights rights)
         {
-            security.AddAccessRule(new PipeAccessRule(groupSid, PipeAccessRights.ReadWrite, AccessControlType.Allow));
+            if (added.Add(sid.Value))
+            {
+                security.AddAccessRule(new PipeAccessRule(sid, rights, AccessControlType.Allow));
+            }
+        }
+
+        Allow(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), PipeAccessRights.FullControl);
+        Allow(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), PipeAccessRights.FullControl);
+
+        var groupSid = TryGetGroupSid(_usersGroupName);
+        if (groupSid is not null)
+        {
+            Allow(groupSid, PipeAccessRights.ReadWrite);
+        }
+
+        // Grant every direct group member access by its own SID. Windows does not refresh the
+        // logon token when a user is added to a group, so the group ACE alone would keep the
+        // client locked out until the next sign-in. The membership watcher refreshes this ACL.
+        foreach (var memberSid in GetMemberSids())
+        {
+            Allow(memberSid, PipeAccessRights.ReadWrite);
         }
 
         return security;
     }
 
-    private static bool TryGetGroupSid(string groupName, out SecurityIdentifier sid)
+    private static SecurityIdentifier? TryGetGroupSid(string groupName)
     {
         try
         {
             var account = new NTAccount(groupName);
-            sid = (SecurityIdentifier)account.Translate(typeof(SecurityIdentifier));
-            return true;
+            return (SecurityIdentifier)account.Translate(typeof(SecurityIdentifier));
         }
         catch
         {
             // The group is created by the installer; without it only administrators may connect.
-            sid = null!;
-            return false;
+            return null;
         }
     }
 }
-

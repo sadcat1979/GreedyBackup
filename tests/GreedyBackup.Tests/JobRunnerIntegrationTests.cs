@@ -35,7 +35,7 @@ public sealed class JobRunnerIntegrationTests : IDisposable
         var secrets = new SecretStore(_db);
         factory ??= new StorageProviderFactory(secrets);
         var snapshots = new SnapshotManager(new StubSnapshotProvider { Factory = _ => new StubSnapshotSet() });
-        return new JobRunner(_db, snapshots, new SevenZipArchiver(), factory, statuses, _sevenZip!);
+        return new JobRunner(_db, snapshots, new SevenZipArchiver(), factory, statuses, _sevenZip!, _temp.Combine("work"));
     }
 
     [Fact]
@@ -143,7 +143,7 @@ public sealed class JobRunnerIntegrationTests : IDisposable
 
         var state = await runner.RunAsync(job.Id, CancellationToken.None);
 
-        Assert.Equal(JobRunState.Completed, state);
+        Assert.True(state == JobRunState.Completed, statuses.Get(job.Id).LastError);
 
         var point = Assert.Single(_points.GetByJob(job.Id));
         Assert.Equal("Completed", point.Status);

@@ -31,6 +31,7 @@ public sealed class JobRunner
     private readonly FileEnumerator _enumerator = new();
     private readonly MetadataChangeDetector _detector = new();
     private readonly string _sevenZipPath;
+    private readonly string _workDirectory;
 
     public JobRunner(
         Database db,
@@ -38,7 +39,8 @@ public sealed class JobRunner
         IArchiver archiver,
         StorageProviderFactory storageFactory,
         JobStatusRegistry statuses,
-        string sevenZipPath)
+        string sevenZipPath,
+        string? workDirectory = null)
     {
         _jobs = new JobRepository(db);
         _points = new BackupPointRepository(db);
@@ -47,6 +49,7 @@ public sealed class JobRunner
         _storageFactory = storageFactory;
         _statuses = statuses;
         _sevenZipPath = sevenZipPath;
+        _workDirectory = workDirectory ?? AppPaths.WorkDirectory;
     }
 
     public async Task<JobRunState> RunAsync(string jobId, CancellationToken ct)
@@ -135,7 +138,8 @@ public sealed class JobRunner
             {
                 // 5. Archive
                 _statuses.SetStage(jobId, "Archiving");
-                var outputPath = Path.Combine(AppPaths.WorkDirectory, $"{jobId}_{pointId}.7z");
+                Directory.CreateDirectory(_workDirectory);
+                var outputPath = Path.Combine(_workDirectory, $"{jobId}_{pointId}.7z");
                 tempFiles.Add(outputPath);
 
                 var progress = new Progress<double>(p => _statuses.SetProgress(jobId, 5 + p * 50));
@@ -167,6 +171,10 @@ public sealed class JobRunner
                 tempFiles.AddRange(result.Parts);
                 archiveSha = result.Sha256;
                 archiveSize = result.TotalSize;
+                point.ArchiveLayout = result.PathLayout;
+                point.ArchiveRoots = result.PathLayout == ArchivePathLayout.Absolute
+                    ? BuildArchiveRoots(toArchive)
+                    : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
                 // 6. Verify
                 if (job.VerifyAfterBackup)
@@ -285,7 +293,9 @@ public sealed class JobRunner
         foreach (var source in job.Sources)
         {
             ct.ThrowIfCancellationRequested();
-            var mappedSource = session.MapPath(source);
+            // 7-Zip and the file APIs must read through the mounted snapshot drive letter;
+            // the raw \\?\GLOBALROOT device path is not usable by the archiver.
+            var mappedSource = session.MapPathForArchiver(source);
             var isFile = File.Exists(PathUtil.ToExtended(mappedSource));
             var entries = _enumerator.Enumerate(
                 mappedSource,
@@ -318,6 +328,29 @@ public sealed class JobRunner
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Maps original volume roots to the roots actually used for reading an archive. This is
+    /// only needed for absolute (multi-drive) archives: VSS mounts replace the drive letter
+    /// (C:\ -> Z:\), while manifests keep the original paths.
+    /// </summary>
+    private static Dictionary<string, string> BuildArchiveRoots(IEnumerable<FileEntry> files)
+    {
+        var roots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files)
+        {
+            var originalRoot = Path.GetPathRoot(file.FullPath);
+            var readRoot = Path.GetPathRoot(file.ReadFrom);
+            if (string.IsNullOrEmpty(originalRoot)
+                || string.IsNullOrEmpty(readRoot)
+                || string.Equals(originalRoot, readRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            roots[originalRoot] = readRoot;
+        }
+        return roots;
     }
 
     private ManifestState BuildState(string jobId, IReadOnlyList<BackupPointDto> points)
@@ -382,7 +415,12 @@ public sealed class JobRunner
         var points = _points.GetByJob(job.Id);
         var decision = RetentionEngine.Evaluate(
             points,
-            new RetentionPolicy { KeepChains = job.KeepChains, KeepDays = job.KeepDays },
+            new RetentionPolicy
+            {
+                KeepChains = job.KeepChains,
+                KeepDays = job.KeepDays,
+                CombineMode = job.RetentionCombineMode,
+            },
             DateTimeOffset.UtcNow);
 
         foreach (var point in decision.PointsToDelete)
@@ -444,4 +482,3 @@ public sealed class JobRunner
         return string.IsNullOrEmpty(cleaned) ? "job" : cleaned;
     }
 }
-

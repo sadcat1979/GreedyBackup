@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using GreedyBackup.Contracts.Dto;
 
 namespace GreedyBackup.Core.Archivers;
 
@@ -36,16 +37,10 @@ public sealed class SevenZipArchiver : IArchiver
             return new ArchiveResult { Success = false, Error = "No files to archive." };
         }
 
-        // Multi-drive sources cannot share a single archive base; check this before per-file checks.
+        // Single-drive sources are stored relative to their common base. Multi-drive sources
+        // cannot share a base, so 7-Zip stores their full paths with -spf in the same archive.
         var baseDir = ArchivePaths.GetCommonBase(request.Files);
-        if (baseDir is null)
-        {
-            return new ArchiveResult
-            {
-                Success = false,
-                Error = "Sources span multiple drives; a single archive cannot preserve their paths.",
-            };
-        }
+        var absolutePaths = baseDir is null;
 
         foreach (var file in request.Files)
         {
@@ -86,7 +81,7 @@ public sealed class SevenZipArchiver : IArchiver
             var result = await _runner.RunAsync(
                 request.SevenZipPath,
                 arguments,
-                workingDirectory: baseDir,
+                workingDirectory: baseDir ?? outputDir,
                 stdinContent: stdin,
                 onStdoutChunk: chunk =>
                 {
@@ -119,6 +114,7 @@ public sealed class SevenZipArchiver : IArchiver
                     Parts = parts,
                     TotalSize = size,
                     Sha256 = sha,
+                    PathLayout = absolutePaths ? ArchivePathLayout.Absolute : ArchivePathLayout.Relative,
                 };
             }
 
@@ -135,6 +131,7 @@ public sealed class SevenZipArchiver : IArchiver
                     TotalSize = parts.Sum(p => SafeLength(p)),
                     Sha256 = shaW,
                     Warning = SummarizeStdErr(result.StdErr),
+                    PathLayout = absolutePaths ? ArchivePathLayout.Absolute : ArchivePathLayout.Relative,
                 };
             }
 
@@ -241,7 +238,7 @@ public sealed class SevenZipArchiver : IArchiver
 
     // ----- argument / stdin construction -----
 
-    private static List<string> BuildArguments(ArchiveRequest request, string baseDir, string listFilePath)
+    private static List<string> BuildArguments(ArchiveRequest request, string? baseDir, string listFilePath)
     {
         var args = new List<string>();
         var isZip = request.Format == ArchiveFormat.Zip;
@@ -283,6 +280,11 @@ public sealed class SevenZipArchiver : IArchiver
         args.Add("-y"); // assume yes
 
         // Archive path (absolute) and file list.
+        if (baseDir is null)
+        {
+            // Fully qualified paths: needed when sources span drives.
+            args.Add("-spf");
+        }
         args.Add(request.OutputArchivePath);
         args.Add("@" + listFilePath);
         return args;
@@ -301,15 +303,14 @@ public sealed class SevenZipArchiver : IArchiver
 
     // ----- list file -----
 
-    private static void WriteListFile(string listFilePath, IReadOnlyList<string> files, string baseDir)
+    private static void WriteListFile(string listFilePath, IReadOnlyList<string> files, string? baseDir)
     {
         // UTF-8 with BOM so 7-Zip reads Unicode paths correctly.
         var encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
         using var writer = new StreamWriter(listFilePath, append: false, encoding);
         foreach (var file in files)
         {
-            var relative = ToRelative(baseDir, file);
-            writer.WriteLine(relative);
+            writer.WriteLine(baseDir is null ? file : ToRelative(baseDir, file));
         }
     }
 

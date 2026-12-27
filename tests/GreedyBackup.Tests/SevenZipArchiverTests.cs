@@ -106,23 +106,66 @@ public sealed class SevenZipArchiverTests : IDisposable
     }
 
     [Fact]
-    public async Task CreateAsync_fails_on_multiple_drives()
+    public async Task CreateAsync_supports_multiple_drives_with_absolute_list_paths()
     {
-        // Two paths on different roots cannot share a base.
         var a = MakeFile(@"data\a.txt");
-        var fakeOtherDrive = @"Z:\some\file.txt";
-
-        var stub = new StubSevenZipProcessRunner();
-        var archiver = new SevenZipArchiver(stub);
-
-        var result = await archiver.CreateAsync(new ArchiveRequest
+        var otherRoot = DriveInfo.GetDrives()
+            .FirstOrDefault(d => d.IsReady
+                && !string.Equals(d.RootDirectory.FullName, Path.GetPathRoot(a), StringComparison.OrdinalIgnoreCase));
+        if (otherRoot is null)
         {
-            Files = new[] { a, fakeOtherDrive },
-            OutputArchivePath = _dir.Combine(@"work\backup.7z"),
-        });
+            return; // A single-drive machine has no second root to test.
+        }
 
-        Assert.False(result.Success);
-        Assert.Contains("multiple drives", result.Error, StringComparison.OrdinalIgnoreCase);
+        var otherDir = Path.Combine(otherRoot.RootDirectory.FullName, "GreedyBackupTests_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(otherDir);
+        var b = Path.Combine(otherDir, "b.txt");
+        File.WriteAllText(b, "other-drive");
+        try
+        {
+            var stub = new StubSevenZipProcessRunner();
+            var archiver = new SevenZipArchiver(stub);
+
+            var result = await archiver.CreateAsync(new ArchiveRequest
+            {
+                Files = new[] { a, b },
+                OutputArchivePath = _dir.Combine(@"work\backup.7z"),
+            });
+
+            Assert.True(result.Success, result.Error);
+            Assert.Equal(GreedyBackup.Contracts.Dto.ArchivePathLayout.Absolute, result.PathLayout);
+            Assert.Contains("-spf", stub.CapturedArguments!);
+            var list = stub.CapturedListFileContent ?? string.Empty;
+            Assert.Contains(a, list);
+            Assert.Contains(b, list);
+        }
+        finally
+        {
+            Directory.Delete(otherDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ArchivePaths_maps_absolute_spf_entries_to_extraction_paths()
+    {
+        Assert.Null(ArchivePaths.GetCommonBase(new[] { @"C:\Data\a.txt", @"D:\Work\b.txt" }));
+        Assert.Equal(Path.Combine("C_", "Data", "a.txt"), ArchivePaths.ToExtractedRelativePath(@"C:\Data\a.txt"));
+        Assert.Equal(Path.Combine("D_", "Work", "b.txt"), ArchivePaths.ToExtractedRelativePath("D:/Work/b.txt"));
+    }
+
+    [Fact]
+    public void ArchivePaths_maps_original_roots_to_vss_mount_roots()
+    {
+        var roots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [@"C:\"] = @"Z:\",
+            [@"D:\"] = @"Y:\",
+        };
+
+        Assert.Equal(@"Z:\Users\Test\a.txt", ArchivePaths.MapArchivePath(@"C:\Users\Test\a.txt", roots));
+        Assert.Equal(@"Y:\Work\b.txt", ArchivePaths.MapArchivePath(@"D:\Work\b.txt", roots));
+        Assert.Equal(@"E:\other.txt", ArchivePaths.MapArchivePath(@"E:\other.txt", roots));
+        Assert.Equal(@"C:\Users\Test\a.txt", ArchivePaths.MapArchivePath(@"C:\Users\Test\a.txt", null));
     }
 
     [Fact]

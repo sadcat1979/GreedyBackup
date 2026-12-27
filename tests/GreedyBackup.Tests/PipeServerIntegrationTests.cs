@@ -38,7 +38,7 @@ public sealed class PipeServerIntegrationTests : IAsyncLifetime
         {
             Factory = _ => new StubSnapshotSet(),
         });
-        var runner = new JobRunner(_db, snapshots, archiver, storageFactory, statuses, "7za.exe");
+        var runner = new JobRunner(_db, snapshots, archiver, storageFactory, statuses, "7za.exe", _temp.Combine("work"));
         var executor = new JobExecutor(runner, statuses);
         var restoreEngine = new GreedyBackup.Core.Restore.RestoreEngine(
             _db, storageFactory, archiver, "7za.exe", Path.Combine(_temp.Root, "work"));
@@ -114,6 +114,72 @@ public sealed class PipeServerIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Storages_are_managed_separately_and_reused_by_jobs()
+    {
+        var saved = await _client.SaveStorageAsync(new StorageTargetDto
+        {
+            Name = "Primary",
+            Kind = StorageKind.LocalFolder,
+            Location = _temp.Combine("primary"),
+        });
+        Assert.False(string.IsNullOrEmpty(saved.Id));
+
+        var storages = await _client.GetStoragesAsync();
+        Assert.Single(storages);
+        Assert.Equal("Primary", storages[0].Name);
+
+        var job = new JobDto
+        {
+            Name = "Shared",
+            Sources = { @"C:\Data" },
+            Targets = { new StorageTargetDto { Id = saved.Id } },
+        };
+        await _client.SaveJobAsync(job);
+        var loadedJob = (await _client.GetJobsAsync()).Single();
+        Assert.Equal(saved.Id, loadedJob.Targets.Single().Id);
+        Assert.Equal(_temp.Combine("primary"), loadedJob.Targets.Single().Location);
+
+        saved.Location = _temp.Combine("moved");
+        await _client.SaveStorageAsync(saved);
+        loadedJob = (await _client.GetJobsAsync()).Single();
+        Assert.Equal(_temp.Combine("moved"), loadedJob.Targets.Single().Location);
+
+        // A destination used by a job cannot be removed until the job releases it.
+        await Assert.ThrowsAsync<ServiceException>(() => _client.DeleteStorageAsync(saved.Id));
+        loadedJob.Targets.Clear();
+        await _client.SaveJobAsync(loadedJob);
+        await _client.DeleteStorageAsync(saved.Id);
+        Assert.Empty(await _client.GetStoragesAsync());
+    }
+
+    [Fact]
+    public async Task Storage_password_is_shared_across_all_job_copies()
+    {
+        var storage = await _client.SaveStorageAsync(new StorageTargetDto
+        {
+            Name = "NAS",
+            Kind = StorageKind.WebDav,
+            Location = "https://dav.example.test/backup/",
+            Username = "alice",
+        });
+        var job = new JobDto
+        {
+            Name = "Uses NAS",
+            Targets = { new StorageTargetDto { Id = storage.Id } },
+        };
+        await _client.SaveJobAsync(job);
+        Assert.False((await _client.GetJobsAsync()).Single().Targets.Single().HasPassword);
+
+        await _client.SetStoragePasswordAsync(storage.Id, "s3cret");
+        Assert.True((await _client.GetStoragesAsync()).Single().HasPassword);
+        Assert.True((await _client.GetJobsAsync()).Single().Targets.Single().HasPassword);
+
+        await _client.SetStoragePasswordAsync(storage.Id, null);
+        Assert.False((await _client.GetStoragesAsync()).Single().HasPassword);
+        Assert.False((await _client.GetJobsAsync()).Single().Targets.Single().HasPassword);
+    }
+
+    [Fact]
     public async Task TestStorage_reports_success_for_local_folder()
     {
         var result = await _client.TestStorageAsync(new StorageTargetDto
@@ -139,5 +205,16 @@ public sealed class PipeServerIntegrationTests : IAsyncLifetime
         var logs = await _client.GetLogsAsync(0, 50, null, null);
         Assert.NotEmpty(logs);
         Assert.Contains(logs, l => l.Message.Contains("Logged", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Clear_logs_empties_the_service_log_buffer()
+    {
+        await _client.SaveJobAsync(new JobDto { Name = "ClearMe" });
+        Assert.NotEmpty(await _client.GetLogsAsync(0, 50, null, null));
+
+        await _client.ClearLogsAsync();
+
+        Assert.Empty(await _client.GetLogsAsync(0, 50, null, null));
     }
 }
