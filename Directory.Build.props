@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <Deterministic>true</Deterministic>
-    <Version>1.1.7</Version>
+    <Version>1.1.8</Version>
     <Company>GreedyBackup</Company>
     <Product>GreedyBackup</Product>
     <Copyright>Copyright © 2026 GreedyBackup</Copyright>

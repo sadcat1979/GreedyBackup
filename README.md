@@ -24,8 +24,8 @@ dotnet test tests/GreedyBackup.Tests/GreedyBackup.Tests.csproj
 
 # Установщик (нужны .NET 8 SDK, Inno Setup 6 и third_party\7zip\7za.exe)
 powershell -ExecutionPolicy Bypass -File installer\build.ps1
-# → dist\GreedyBackup-Setup-1.1.7.exe
-# → dist\GreedyBackup-1.1.7-win-x64.zip (переносной набор: client, service, scripts, docs, README)
+# → dist\GreedyBackup-Setup-1.1.8.exe
+# → dist\GreedyBackup-1.1.8-win-x64.zip (переносной набор: client, service, scripts, docs, README)
 ```
 
 ## Статус этапов
@@ -79,7 +79,7 @@ powershell -ExecutionPolicy Bypass -File installer\build.ps1
 
 ### Установщик
 
-`dist\GreedyBackup-Setup-1.1.7.exe` (собирается `installer\build.ps1`, Inno Setup 6.7+):
+`dist\GreedyBackup-Setup-1.1.8.exe` (собирается `installer\build.ps1`, Inno Setup 6.7+):
 
 1. Копирует службу в `{app}\Service` (включая `7za.exe` и `License.txt`), клиент — в `{app}\Client`,
    скрипты обслуживания (`install-service.ps1`, `uninstall-service.ps1`, `service-control.ps1`,
@@ -88,7 +88,7 @@ powershell -ExecutionPolicy Bypass -File installer\build.ps1
 3. После установки предлагает запустить клиент. Служба при установке не регистрируется и не запускается:
    при первом запуске клиент сам обнаружит её отсутствие и предложит установить.
 
-Переносной набор `dist\GreedyBackup-1.1.7-win-x64.zip` содержит ту же раскладку (`client`, `service`, `scripts`,
+Переносной набор `dist\GreedyBackup-1.1.8-win-x64.zip` содержит ту же раскладку (`client`, `service`, `scripts`,
 `docs`, `README.md`), что и установленная программа, и позволяет запустить клиент без инсталлятора — служба
 устанавливается из него так же, через UAC.
 

@@ -20,7 +20,7 @@
 [CmdletBinding()]
 param(
     [string]$Configuration = 'Release',
-    [string]$Version = '1.1.7',
+    [string]$Version = '1.1.8',
     [string]$Iscc = '',
     [switch]$SkipPublish
 )
