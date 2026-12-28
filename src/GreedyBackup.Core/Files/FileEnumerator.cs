@@ -17,6 +17,7 @@ public sealed class FileEnumerator
         excludeMasks ??= Array.Empty<string>();
 
         var root = PathUtil.Normalize(source);
+        excludeMasks = ResolveExclusionMasks(root, excludeMasks);
         var result = new List<FileEntry>();
 
         if (File.Exists(root))
@@ -114,4 +115,79 @@ public sealed class FileEnumerator
 
         return result;
     }
+
+    /// <summary>
+    /// Converts absolute folder/file paths in exclusion masks into masks relative to the source.
+    /// This lets the client store a folder chosen with the folder picker directly in ExcludeMasks,
+    /// while ordinary name/glob masks and relative path masks keep working as before.
+    /// </summary>
+    public static IReadOnlyList<string> ResolveExclusionMasks(string source, IReadOnlyList<string> patterns)
+    {
+        if (patterns.Count == 0)
+        {
+            return patterns;
+        }
+
+        var sourceFull = Path.TrimEndingDirectorySeparator(
+            Path.GetFullPath(PathUtil.FromExtended(source.Trim())));
+        var resolved = new List<string>();
+        foreach (var raw in patterns)
+        {
+            var pattern = (raw ?? string.Empty).Trim().Trim('"');
+            if (pattern.Length == 0)
+            {
+                continue;
+            }
+
+            pattern = Environment.ExpandEnvironmentVariables(pattern).Trim();
+            if (!Path.IsPathFullyQualified(pattern))
+            {
+                resolved.Add(TrimTrailingSeparators(pattern));
+                continue;
+            }
+
+            string excluded;
+            try
+            {
+                excluded = Path.TrimEndingDirectorySeparator(Path.GetFullPath(pattern));
+            }
+            catch
+            {
+                // Invalid path syntax: keep it as a harmless ordinary mask.
+                resolved.Add(TrimTrailingSeparators(pattern));
+                continue;
+            }
+
+            if (IsSameOrUnder(sourceFull, excluded))
+            {
+                // The source itself (or a file inside an excluded absolute folder) is excluded.
+                resolved.Add("*");
+            }
+            else if (IsSameOrUnder(excluded, sourceFull))
+            {
+                var relative = Path.GetRelativePath(sourceFull, excluded);
+                if (relative is not ("." or ""))
+                {
+                    resolved.Add(relative);
+                }
+            }
+            // Absolute paths outside this source do not affect it.
+        }
+        return resolved;
+    }
+
+    private static bool IsSameOrUnder(string path, string parent)
+    {
+        if (string.Equals(path, parent, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        var prefix = parent.EndsWith(Path.DirectorySeparatorChar)
+            ? parent
+            : parent + Path.DirectorySeparatorChar;
+        return path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string TrimTrailingSeparators(string pattern)
+        => pattern.TrimEnd('\\', '/');
 }

@@ -20,6 +20,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly Dictionary<string, JobRunState> _lastStates = new(StringComparer.OrdinalIgnoreCase);
     private int _tick;
     private bool _startupServiceChecked;
+    private bool _statusIsServiceHint;
 
     public ObservableCollection<JobItemViewModel> Jobs { get; } = new();
     public LogsViewModel Logs { get; }
@@ -122,7 +123,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         if (!ServiceManagement.Layout.CanInstall)
         {
-            StatusMessage = ServiceManagement.LayoutProblemText;
+            SetStatusMessage(ServiceManagement.LayoutProblemText, serviceHint: true);
             MessageBox.Show(
                 string.Format(Loc.Instance["Service_InstallUnavailable"], ServiceManagement.LayoutProblemText),
                 Loc.Instance["Common_ErrorTitle"],
@@ -141,7 +142,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             MessageBoxImage.Question);
         if (answer != MessageBoxResult.Yes)
         {
-            StatusMessage = Loc.Instance["Service_InstallSkipped"];
+            SetStatusMessage(Loc.Instance["Service_InstallSkipped"], serviceHint: true);
             return;
         }
 
@@ -169,7 +170,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             MarkServiceUnavailable();
             return;
         }
+        ClearStaleServiceStatus();
         await RefreshStatusesAsync();
+        if (IsStoragesSection && Storages.NeedsRetry)
+        {
+            await Storages.RefreshAsync();
+        }
         if (IsLogsSection && Logs.AutoRefresh && _tick % 3 == 0)
         {
             await Logs.RefreshAsync();
@@ -244,6 +250,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsLogsVisible));
         OnPropertyChanged(nameof(IsStoragesVisible));
         OnPropertyChanged(nameof(IsSettingsVisible));
+        if (ServiceManagement.IsRunning)
+        {
+            _ = Settings.LoadServiceSettingsAsync();
+        }
     }
 
     partial void OnIsStoragesSectionChanged(bool value)
@@ -320,6 +330,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             MarkServiceUnavailable();
             return;
         }
+        ClearStaleServiceStatus();
         await LoadJobsAsync();
         await Storages.RefreshAsync();
         await RefreshStatusesAsync();
@@ -355,6 +366,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         Settings.SetConnected(false, reason);
         UpdateCommandStates();
+    }
+
+    /// <summary>
+    /// The startup "service is not installed" hint (or a layout problem) must not stay in the
+    /// status bar after the service has been installed/started from Settings.
+    /// </summary>
+    private void ClearStaleServiceStatus()
+    {
+        if (_statusIsServiceHint)
+        {
+            SetStatusMessage(null);
+        }
+    }
+
+    private void SetStatusMessage(string? message, bool serviceHint = false)
+    {
+        _statusIsServiceHint = serviceHint;
+        StatusMessage = message;
     }
 
     private async Task LoadJobsAsync()
@@ -519,7 +548,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Jobs.Remove(job);
             _lastStates.Remove(job.Id);
             SelectedJob = Jobs.FirstOrDefault();
-            StatusMessage = Loc.Instance["Jobs_Deleted"];
+            SetStatusMessage(Loc.Instance["Jobs_Deleted"]);
         }
         catch (Exception ex)
         {
@@ -542,7 +571,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             await _client.StartJobAsync(job.Id);
-            StatusMessage = Loc.Instance["Jobs_Started"];
+            SetStatusMessage(Loc.Instance["Jobs_Started"]);
             await RefreshStatusesAsync();
         }
         catch (Exception ex)
@@ -562,7 +591,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             await _client.CancelJobAsync(job.Id);
-            StatusMessage = Loc.Instance["Jobs_Cancelled"];
+            SetStatusMessage(Loc.Instance["Jobs_Cancelled"]);
             await RefreshStatusesAsync();
         }
         catch (Exception ex)
@@ -607,9 +636,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
 
             IsBusy = true;
-            StatusMessage = Loc.Instance["Jobs_Verify"];
+            SetStatusMessage(Loc.Instance["Jobs_Verify"]);
             await _client.VerifyArchiveAsync(point.Id);
-            StatusMessage = $"{Loc.Instance["Jobs_VerifyOk"]} {Services.Format.DateTime(point.StartedUtc)}";
+            SetStatusMessage($"{Loc.Instance["Jobs_VerifyOk"]} {Services.Format.DateTime(point.StartedUtc)}");
         }
         catch (Exception ex)
         {

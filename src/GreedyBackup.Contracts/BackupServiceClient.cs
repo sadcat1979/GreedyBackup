@@ -42,6 +42,12 @@ public sealed class BackupServiceClient : IBackupServiceApi, IDisposable
     public Task DeleteStorageAsync(string storageId, CancellationToken ct = default)
         => InvokeVoidAsync("DeleteStorage", ct, storageId);
 
+    public Task<ServiceSettingsDto> GetSettingsAsync(CancellationToken ct = default)
+        => InvokeAsync<ServiceSettingsDto>("GetSettings", ct);
+
+    public Task<ServiceSettingsDto> SetWorkDirectoryAsync(string? workDirectory, CancellationToken ct = default)
+        => InvokeAsync<ServiceSettingsDto>("SetWorkDirectory", ct, workDirectory);
+
     public Task StartJobAsync(string jobId, CancellationToken ct = default)
         => InvokeVoidAsync("StartJob", ct, jobId);
 

@@ -5,7 +5,7 @@
 ; запускается, останавливается и удаляется из клиента (раздел «Настройки → Служба»).
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.5"
+  #define MyAppVersion "1.1.7"
 #endif
 
 #define MyAppName "GreedyBackup"

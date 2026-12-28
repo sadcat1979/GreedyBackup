@@ -86,6 +86,35 @@ public sealed class BackupPointRepository
         return reader.Read() ? ReadPoint(reader) : null;
     }
 
+    /// <summary>All archive keys referenced by stored points, used to avoid name collisions.</summary>
+    public HashSet<string> GetArchiveKeys()
+    {
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var connection = _db.Open();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT archive_key, archive_parts FROM backup_points;";
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            if (!reader.IsDBNull(0))
+            {
+                keys.Add(reader.GetString(0));
+            }
+            if (!reader.IsDBNull(1))
+            {
+                var parts = JsonSerializer.Deserialize<List<string>>(reader.GetString(1));
+                if (parts is not null)
+                {
+                    foreach (var part in parts)
+                    {
+                        keys.Add(part);
+                    }
+                }
+            }
+        }
+        return keys;
+    }
+
     public void Upsert(BackupPointDto point)
     {
         using var connection = _db.Open();

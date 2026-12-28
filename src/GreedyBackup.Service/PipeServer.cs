@@ -253,6 +253,12 @@ public sealed class PipeServer
                     await _api.DeleteStorageAsync(ArgString(request, 0), ct).ConfigureAwait(false);
                     result = null;
                     break;
+                case "GetSettings":
+                    result = await _api.GetSettingsAsync(ct).ConfigureAwait(false);
+                    break;
+                case "SetWorkDirectory":
+                    result = await _api.SetWorkDirectoryAsync(ArgNullableString(request, 0), ct).ConfigureAwait(false);
+                    break;
                 case "StartJob":
                     await _api.StartJobAsync(ArgString(request, 0), ct).ConfigureAwait(false);
                     result = null;

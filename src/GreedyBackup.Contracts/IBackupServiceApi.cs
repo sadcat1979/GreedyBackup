@@ -17,6 +17,15 @@ public interface IBackupServiceApi
     Task<StorageTargetDto> SaveStorageAsync(StorageTargetDto storage, CancellationToken ct = default);
     Task DeleteStorageAsync(string storageId, CancellationToken ct = default);
 
+    /// <summary>Service-wide settings, including the current temporary work directory.</summary>
+    Task<ServiceSettingsDto> GetSettingsAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Sets the temporary directory used for archives/restore/verification. Service validates
+    /// that the directory is absolute and writable. Null or whitespace resets to the default.
+    /// </summary>
+    Task<ServiceSettingsDto> SetWorkDirectoryAsync(string? workDirectory, CancellationToken ct = default);
+
     Task StartJobAsync(string jobId, CancellationToken ct = default);
     Task CancelJobAsync(string jobId, CancellationToken ct = default);
     Task<IReadOnlyList<JobStatusDto>> GetStatusesAsync(CancellationToken ct = default);

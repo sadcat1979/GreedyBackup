@@ -42,6 +42,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _isConnected = true;
     [ObservableProperty] private string? _connectionError;
     [ObservableProperty] private bool _isChecking;
+    [ObservableProperty] private string _workDirectory = string.Empty;
+    [ObservableProperty] private string _defaultWorkDirectory = string.Empty;
+    [ObservableProperty] private string? _workDirectoryMessage;
+    [ObservableProperty] private bool? _workDirectoryOk;
+    [ObservableProperty] private bool _isSavingWorkDirectory;
 
     public string Channel => IpcConstants.PipeName;
     public string DataFolder => Path.Combine(
@@ -49,6 +54,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         "GreedyBackup");
     public string Version => Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
     public string ConnectionText => Loc.Instance[IsConnected ? "Service_Connected" : "Service_Disconnected"];
+    public string DefaultWorkDirectoryText =>
+        string.Format(Loc.Instance["Settings_WorkDirectoryDefault"], DefaultWorkDirectory);
+    public bool HasWorkDirectoryMessage => !string.IsNullOrEmpty(WorkDirectoryMessage);
+    public bool CanSaveWorkDirectory => !IsSavingWorkDirectory;
 
     public SettingsViewModel(BackupServiceClient client, ClientSettings settings, ServiceManagementViewModel serviceManagement)
     {
@@ -77,6 +86,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     partial void OnIsConnectedChanged(bool value) => OnPropertyChanged(nameof(ConnectionText));
+    partial void OnDefaultWorkDirectoryChanged(string value) => OnPropertyChanged(nameof(DefaultWorkDirectoryText));
+    partial void OnWorkDirectoryMessageChanged(string? value) => OnPropertyChanged(nameof(HasWorkDirectoryMessage));
+    partial void OnIsSavingWorkDirectoryChanged(bool value) => OnPropertyChanged(nameof(CanSaveWorkDirectory));
 
     public void SetConnected(bool connected, string? error)
     {
@@ -93,7 +105,95 @@ public sealed partial class SettingsViewModel : ObservableObject
         _language = selected;
         OnPropertyChanged(nameof(Language));
         OnPropertyChanged(nameof(ConnectionText));
+        OnPropertyChanged(nameof(DefaultWorkDirectoryText));
         ServiceManagement.RefreshLocalization();
+    }
+
+    /// <summary>Reads the temporary directory configured in the service.</summary>
+    public async Task LoadServiceSettingsAsync()
+    {
+        try
+        {
+            var settings = await _client.GetSettingsAsync();
+            WorkDirectory = settings.WorkDirectory;
+            DefaultWorkDirectory = settings.DefaultWorkDirectory;
+        }
+        catch (Exception ex)
+        {
+            WorkDirectoryMessage = string.Format(Loc.Instance["Settings_WorkDirectoryLoadFailed"], ex.Message);
+            WorkDirectoryOk = false;
+        }
+    }
+
+    [RelayCommand]
+    private void BrowseWorkDirectory()
+    {
+        using var dialog = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = Loc.Instance["Settings_WorkDirectory"],
+            UseDescriptionForTitle = true,
+        };
+        var initial = WorkDirectory;
+        if (Directory.Exists(initial))
+        {
+            dialog.SelectedPath = initial;
+        }
+        else if (Directory.Exists(DefaultWorkDirectory))
+        {
+            dialog.SelectedPath = DefaultWorkDirectory;
+        }
+        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+        {
+            WorkDirectory = dialog.SelectedPath;
+        }
+    }
+
+    [RelayCommand]
+    private async Task SaveWorkDirectoryAsync()
+    {
+        IsSavingWorkDirectory = true;
+        WorkDirectoryMessage = null;
+        try
+        {
+            var settings = await _client.SetWorkDirectoryAsync(WorkDirectory);
+            WorkDirectory = settings.WorkDirectory;
+            DefaultWorkDirectory = settings.DefaultWorkDirectory;
+            WorkDirectoryMessage = Loc.Instance["Settings_WorkDirectorySaved"];
+            WorkDirectoryOk = true;
+        }
+        catch (Exception ex)
+        {
+            WorkDirectoryMessage = string.Format(Loc.Instance["Settings_WorkDirectorySaveFailed"], ex.Message);
+            WorkDirectoryOk = false;
+        }
+        finally
+        {
+            IsSavingWorkDirectory = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ResetWorkDirectoryAsync()
+    {
+        IsSavingWorkDirectory = true;
+        WorkDirectoryMessage = null;
+        try
+        {
+            var settings = await _client.SetWorkDirectoryAsync(null);
+            WorkDirectory = settings.WorkDirectory;
+            DefaultWorkDirectory = settings.DefaultWorkDirectory;
+            WorkDirectoryMessage = Loc.Instance["Settings_WorkDirectorySaved"];
+            WorkDirectoryOk = true;
+        }
+        catch (Exception ex)
+        {
+            WorkDirectoryMessage = string.Format(Loc.Instance["Settings_WorkDirectorySaveFailed"], ex.Message);
+            WorkDirectoryOk = false;
+        }
+        finally
+        {
+            IsSavingWorkDirectory = false;
+        }
     }
 
     [RelayCommand]
@@ -118,6 +218,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             await _client.GetStatusesAsync();
             SetConnected(true, null);
             ServiceManagement.RefreshAccess();
+            await LoadServiceSettingsAsync();
         }
         catch (Exception ex)
         {

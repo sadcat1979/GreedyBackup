@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using GreedyBackup.Core.Archivers;
 
 namespace GreedyBackup.Tests;
@@ -106,6 +107,33 @@ public sealed class SevenZipArchiverTests : IDisposable
     }
 
     [Fact]
+    public async Task CreateAsync_hashes_all_parts_as_one_stream_without_size_limit()
+    {
+        var a = MakeFile(@"data\a.txt");
+        var output = _dir.Combine(@"work\split.7z");
+        var part1 = RandomNumberGenerator.GetBytes((1 << 20) + 17);
+        var part2 = RandomNumberGenerator.GetBytes((1 << 20) + 31);
+        var runner = new WritingPartsSevenZipRunner(new Dictionary<string, byte[]>
+        {
+            [output + ".001"] = part1,
+            [output + ".002"] = part2,
+        });
+        var archiver = new SevenZipArchiver(runner);
+
+        var result = await archiver.CreateAsync(new ArchiveRequest
+        {
+            Files = new[] { a },
+            OutputArchivePath = output,
+        });
+
+        Assert.True(result.Success, result.Error);
+        Assert.Equal(2, result.Parts.Count);
+        Assert.Equal(part1.Length + part2.Length, result.TotalSize);
+        var expected = Convert.ToHexString(SHA256.HashData(part1.Concat(part2).ToArray())).ToLowerInvariant();
+        Assert.Equal(expected, result.Sha256);
+    }
+
+    [Fact]
     public async Task CreateAsync_supports_multiple_drives_with_absolute_list_paths()
     {
         var a = MakeFile(@"data\a.txt");
@@ -201,4 +229,27 @@ public sealed class SevenZipArchiverTests : IDisposable
     }
 
     public void Dispose() => _dir.Dispose();
+
+    private sealed class WritingPartsSevenZipRunner : ISevenZipProcessRunner
+    {
+        private readonly IReadOnlyDictionary<string, byte[]> _parts;
+
+        public WritingPartsSevenZipRunner(IReadOnlyDictionary<string, byte[]> parts) => _parts = parts;
+
+        public Task<ProcessRunResult> RunAsync(
+            string executable,
+            IReadOnlyList<string> arguments,
+            string? workingDirectory,
+            string? stdinContent,
+            Action<string>? onStdoutChunk,
+            CancellationToken ct)
+        {
+            foreach (var (path, bytes) in _parts)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllBytes(path, bytes);
+            }
+            return Task.FromResult(new ProcessRunResult { ExitCode = 0 });
+        }
+    }
 }

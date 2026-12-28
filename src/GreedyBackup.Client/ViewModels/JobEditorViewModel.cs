@@ -252,6 +252,29 @@ public sealed partial class JobEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void AddExcludeFolder()
+    {
+        using var dialog = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = Loc.Instance["Editor_AddExcludeFolder"],
+            UseDescriptionForTitle = true,
+        };
+        if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK)
+        {
+            return;
+        }
+
+        var folder = dialog.SelectedPath;
+        if (SplitMasks(ExcludeMasks).Contains(folder, StringComparer.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        ExcludeMasks = string.IsNullOrWhiteSpace(ExcludeMasks)
+            ? folder
+            : ExcludeMasks.TrimEnd() + Environment.NewLine + folder;
+    }
+
+    [RelayCommand]
     private void RemoveSource()
     {
         if (SelectedSource is null)
@@ -384,7 +407,7 @@ public sealed partial class JobEditorViewModel : ObservableObject
 
     private static List<string> SplitMasks(string? text)
         => (text ?? string.Empty)
-            .Split(new[] { ';', ',', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries)
+            .Split(new[] { ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries)
             .Select(m => m.Trim())
             .Where(m => m.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)

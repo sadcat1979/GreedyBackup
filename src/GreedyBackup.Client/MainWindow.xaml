@@ -426,6 +426,54 @@
                     <Border Style="{StaticResource Card}" Margin="0,12,0,0">
                         <StackPanel>
                             <TextBlock FontWeight="SemiBold"
+                                       Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Settings_WorkDirectory]}" />
+                            <TextBlock Style="{StaticResource Caption}" Margin="0,6,0,0" TextWrapping="Wrap"
+                                       Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Settings_WorkDirectoryHint]}" />
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" Text="{Binding Settings.WorkDirectory, UpdateSourceTrigger=PropertyChanged}" />
+                                <Button Grid.Column="1" Margin="8,0,0,0"
+                                        Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Common_Browse]}"
+                                        Command="{Binding Settings.BrowseWorkDirectoryCommand}"
+                                        IsEnabled="{Binding Settings.CanSaveWorkDirectory}" />
+                            </Grid>
+                            <TextBlock Style="{StaticResource Caption}" Margin="0,5,0,0" TextWrapping="Wrap"
+                                       Text="{Binding Settings.DefaultWorkDirectoryText}" />
+                            <WrapPanel Margin="0,10,0,0">
+                                <Button Style="{StaticResource PrimaryButton}" Margin="0,0,8,6"
+                                        Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Settings_WorkDirectorySave]}"
+                                        Command="{Binding Settings.SaveWorkDirectoryCommand}"
+                                        IsEnabled="{Binding Settings.CanSaveWorkDirectory}" />
+                                <Button Margin="0,0,0,6"
+                                        Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Settings_WorkDirectoryReset]}"
+                                        Command="{Binding Settings.ResetWorkDirectoryCommand}"
+                                        IsEnabled="{Binding Settings.CanSaveWorkDirectory}" />
+                            </WrapPanel>
+                            <TextBlock Margin="0,2,0,0" TextWrapping="Wrap" Text="{Binding Settings.WorkDirectoryMessage}"
+                                       Visibility="{Binding Settings.HasWorkDirectoryMessage, Converter={StaticResource BoolToVis}}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Settings.WorkDirectoryOk}" Value="True">
+                                                <Setter Property="Foreground" Value="{StaticResource SuccessBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Settings.WorkDirectoryOk}" Value="False">
+                                                <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+                        <StackPanel>
+                            <TextBlock FontWeight="SemiBold"
                                        Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Settings_Behavior]}" />
                             <CheckBox Margin="0,10,0,0" IsChecked="{Binding Settings.MinimizeToTray}"
                                       Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Settings_MinimizeToTray]}" />

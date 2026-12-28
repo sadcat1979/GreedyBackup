@@ -1,5 +1,6 @@
 using ILogger = Serilog.ILogger;
 using System.Diagnostics;
+using System.Globalization;
 using GreedyBackup.Contracts;
 using GreedyBackup.Contracts.Dto;
 using GreedyBackup.Core;
@@ -23,6 +24,7 @@ namespace GreedyBackup.Service;
 public sealed class JobRunner
 {
     private readonly JobRepository _jobs;
+    private readonly Database _db;
     private readonly BackupPointRepository _points;
     private readonly SnapshotManager _snapshots;
     private readonly IArchiver _archiver;
@@ -31,7 +33,7 @@ public sealed class JobRunner
     private readonly FileEnumerator _enumerator = new();
     private readonly MetadataChangeDetector _detector = new();
     private readonly string _sevenZipPath;
-    private readonly string _workDirectory;
+    private readonly string? _fixedWorkDirectory;
 
     public JobRunner(
         Database db,
@@ -42,6 +44,7 @@ public sealed class JobRunner
         string sevenZipPath,
         string? workDirectory = null)
     {
+        _db = db;
         _jobs = new JobRepository(db);
         _points = new BackupPointRepository(db);
         _snapshots = snapshots;
@@ -49,7 +52,7 @@ public sealed class JobRunner
         _storageFactory = storageFactory;
         _statuses = statuses;
         _sevenZipPath = sevenZipPath;
-        _workDirectory = workDirectory ?? AppPaths.WorkDirectory;
+        _fixedWorkDirectory = workDirectory;
     }
 
     public async Task<JobRunState> RunAsync(string jobId, CancellationToken ct)
@@ -138,8 +141,9 @@ public sealed class JobRunner
             {
                 // 5. Archive
                 _statuses.SetStage(jobId, "Archiving");
-                Directory.CreateDirectory(_workDirectory);
-                var outputPath = Path.Combine(_workDirectory, $"{jobId}_{pointId}.7z");
+                var workDirectory = ResolveWorkDirectory();
+                Directory.CreateDirectory(workDirectory);
+                var outputPath = Path.Combine(workDirectory, $"{jobId}_{pointId}.7z");
                 tempFiles.Add(outputPath);
 
                 var progress = new Progress<double>(p => _statuses.SetProgress(jobId, 5 + p * 50));
@@ -190,8 +194,8 @@ public sealed class JobRunner
 
                 // 7. Upload to every target
                 _statuses.SetStage(jobId, "Uploading");
-                var folder = $"{SafeName(job.Name)}_{jobId[..Math.Min(8, jobId.Length)]}";
-                var stamp = point.StartedUtc.ToString("yyyyMMdd-HHmmss");
+                var archiveKeys = BuildArchiveKeys(
+                    job.Name, point.StartedUtc, result.Parts.Count, _points.GetArchiveKeys());
                 var uploadedTargets = 0;
 
                 foreach (var target in job.Targets)
@@ -200,10 +204,11 @@ public sealed class JobRunner
                     {
                         using var storage = _storageFactory.Create(job, target);
                         var targetKeys = new List<string>();
-                        foreach (var part in result.Parts)
+                        for (var partIndex = 0; partIndex < result.Parts.Count; partIndex++)
                         {
                             ct.ThrowIfCancellationRequested();
-                            var key = $"{folder}/{stamp}/{Path.GetFileName(part)}";
+                            var part = result.Parts[partIndex];
+                            var key = archiveKeys[partIndex];
                             var uploadProgress = new Progress<double>(p => _statuses.SetProgress(jobId, 60 + p * 35));
                             await storage.UploadAsync(part, key, uploadProgress, ct).ConfigureAwait(false);
                             targetKeys.Add(key);
@@ -284,6 +289,9 @@ public sealed class JobRunner
             CleanupTemp(tempFiles, log);
         }
     }
+
+    private string ResolveWorkDirectory()
+        => _fixedWorkDirectory ?? ServiceSettings.GetWorkDirectory(_db);
 
     private List<FileEntry> Scan(JobDto job, SnapshotSession session, ILogger log, List<string> warnings, CancellationToken ct)
     {
@@ -480,5 +488,34 @@ public sealed class JobRunner
         var cleaned = new string(name.Select(c => invalid.Contains(c) || char.IsWhiteSpace(c) ? '_' : c).ToArray());
         cleaned = cleaned.Trim('_', '.');
         return string.IsNullOrEmpty(cleaned) ? "job" : cleaned;
+    }
+
+    /// <summary>
+    /// Archive file name without internal ids or nested folders:
+    /// "JobName_20261228-093135.7z" (and .001, .002, ... when the archive is split into volumes).
+    /// The timestamp is local time, matching the date/time the user sees.
+    /// </summary>
+    public static string BuildArchiveKey(
+        string jobName, DateTimeOffset startedUtc, int partIndex, int partCount, int disambiguator = 1)
+    {
+        var stamp = startedUtc.ToLocalTime().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        var suffix = disambiguator > 1 ? $"-{disambiguator}" : string.Empty;
+        var name = $"{SafeName(jobName)}_{stamp}{suffix}.7z";
+        return partCount > 1 ? $"{name}.{partIndex + 1:000}" : name;
+    }
+
+    private static List<string> BuildArchiveKeys(
+        string jobName, DateTimeOffset startedUtc, int partCount, IReadOnlySet<string> usedKeys)
+    {
+        for (var disambiguator = 1; ; disambiguator++)
+        {
+            var keys = Enumerable.Range(0, partCount)
+                .Select(index => BuildArchiveKey(jobName, startedUtc, index, partCount, disambiguator))
+                .ToList();
+            if (!keys.Any(usedKeys.Contains))
+            {
+                return keys;
+            }
+        }
     }
 }

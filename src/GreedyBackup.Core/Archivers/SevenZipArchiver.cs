@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Security.Cryptography;
 using GreedyBackup.Contracts.Dto;
 
 namespace GreedyBackup.Core.Archivers;
@@ -365,15 +366,21 @@ public sealed class SevenZipArchiver : IArchiver
 
     private static string ComputeSha256OfParts(IReadOnlyList<string> parts)
     {
-        using var sha = System.Security.Cryptography.SHA256.Create();
-        using var stream = new MemoryStream();
+        // Hash each part in fixed-size chunks. Loading the complete archive into a MemoryStream
+        // fails for archives larger than ~2 GB ("Stream was too long").
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[1 << 20];
         foreach (var part in parts)
         {
-            using var fs = new FileStream(part, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
-            fs.CopyTo(stream);
+            using var fs = new FileStream(
+                part, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
+            int read;
+            while ((read = fs.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                hash.AppendData(buffer, 0, read);
+            }
         }
-        stream.Position = 0;
-        return Convert.ToHexString(sha.ComputeHash(stream)).ToLowerInvariant();
+        return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
     }
 
     // ----- helpers -----

@@ -30,6 +30,7 @@ public sealed class StorageItemViewModel : ObservableObject
 public sealed partial class StoragesViewModel : ObservableObject
 {
     private readonly BackupServiceClient _client;
+    private bool _refreshFailed;
 
     public ObservableCollection<StorageItemViewModel> Items { get; } = new();
 
@@ -46,6 +47,7 @@ public sealed partial class StoragesViewModel : ObservableObject
     public bool HasSelection => Selected is not null;
     public bool ShowEmpty => Items.Count == 0 && !IsBusy;
     public bool HasStatus => !string.IsNullOrEmpty(StatusMessage);
+    public bool NeedsRetry => _refreshFailed;
     public bool CanAdd => !IsBusy;
     public bool CanEdit => !IsBusy && Selected is not null;
     public bool CanDelete => !IsBusy && Selected is not null;
@@ -85,6 +87,13 @@ public sealed partial class StoragesViewModel : ObservableObject
         {
             var selectedId = Selected?.Storage.Id;
             var storages = await _client.GetStoragesAsync();
+            _refreshFailed = false;
+            if (StatusOk == false)
+            {
+                // A previous connection error is no longer relevant after a successful refresh.
+                StatusMessage = null;
+                StatusOk = null;
+            }
             Items.Clear();
             foreach (var storage in storages.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase))
             {
@@ -95,7 +104,8 @@ public sealed partial class StoragesViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            StatusMessage = ex.Message;
+            _refreshFailed = true;
+            StatusMessage = IsConnectionError(ex) ? Loc.Instance["Service_Disconnected"] : ex.Message;
             StatusOk = false;
         }
         finally
@@ -221,4 +231,10 @@ public sealed partial class StoragesViewModel : ObservableObject
         StatusOk = vm.TestOk;
         StatusMessage = vm.TestMessage ?? vm.ValidationError;
     }
+
+    private static bool IsConnectionError(Exception ex)
+        => ex is ServiceException
+           && (ex.Message.Contains("not running", StringComparison.OrdinalIgnoreCase)
+               || ex.Message.Contains("Cannot connect", StringComparison.OrdinalIgnoreCase)
+               || ex.Message.Contains("did not accept the connection", StringComparison.OrdinalIgnoreCase));
 }

@@ -230,6 +230,14 @@ public sealed class TestConnectionResultDto
     public long? LatencyMs { get; set; }
 }
 
+public sealed class ServiceSettingsDto
+{
+    /// <summary>Effective temporary directory used by the service.</summary>
+    public string WorkDirectory { get; set; } = string.Empty;
+    /// <summary>Default directory under ProgramData, used when no custom folder is configured.</summary>
+    public string DefaultWorkDirectory { get; set; } = string.Empty;
+}
+
 public sealed class VerifyResultDto
 {
     public bool Success { get; set; }

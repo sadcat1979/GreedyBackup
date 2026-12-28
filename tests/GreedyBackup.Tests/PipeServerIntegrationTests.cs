@@ -16,6 +16,7 @@ public sealed class PipeServerIntegrationTests : IAsyncLifetime
     private readonly string _pipeName = "GreedyBackupTest_" + Guid.NewGuid().ToString("N");
     private readonly CancellationTokenSource _cts = new();
     private Database _db = null!;
+    private ServiceFileLog _fileLog = null!;
     private PipeServer _server = null!;
     private Task _serverTask = null!;
     private BackupServiceClient _client = null!;
@@ -29,9 +30,11 @@ public sealed class PipeServerIntegrationTests : IAsyncLifetime
         var storageFactory = new StorageProviderFactory(secrets);
         var statuses = new JobStatusRegistry();
         var logs = new LogBuffer();
+        _fileLog = new ServiceFileLog(Path.Combine(_temp.Root, "service-.log"));
         Serilog.Log.Logger = new Serilog.LoggerConfiguration()
             .MinimumLevel.Information()
             .WriteTo.Sink(logs)
+            .WriteTo.Sink(_fileLog)
             .CreateLogger();
         var archiver = new SevenZipArchiver();
         var snapshots = new SnapshotManager(new StubSnapshotProvider
@@ -43,7 +46,7 @@ public sealed class PipeServerIntegrationTests : IAsyncLifetime
         var restoreEngine = new GreedyBackup.Core.Restore.RestoreEngine(
             _db, storageFactory, archiver, "7za.exe", Path.Combine(_temp.Root, "work"));
         var restore = new RestoreManager(restoreEngine);
-        var api = new BackupServiceApi(_db, secrets, storageFactory, statuses, executor, logs, archiver, restore, "7za.exe");
+        var api = new BackupServiceApi(_db, secrets, storageFactory, statuses, executor, logs, archiver, restore, "7za.exe", _fileLog);
 
         _server = new PipeServer(api, _pipeName, useAcl: false);
         _serverTask = Task.Run(() => _server.RunAsync(_cts.Token));
@@ -65,6 +68,7 @@ public sealed class PipeServerIntegrationTests : IAsyncLifetime
             // Best effort shutdown.
         }
         _cts.Dispose();
+        _fileLog.Dispose();
         _temp.Dispose();
     }
 
@@ -216,5 +220,30 @@ public sealed class PipeServerIntegrationTests : IAsyncLifetime
         await _client.ClearLogsAsync();
 
         Assert.Empty(await _client.GetLogsAsync(0, 50, null, null));
+        Assert.Empty(Directory.GetFiles(_temp.Root, "service-*.log"));
+    }
+
+    [Fact]
+    public async Task Work_directory_setting_roundtrips_over_pipe()
+    {
+        var initial = await _client.GetSettingsAsync();
+        Assert.Equal(initial.DefaultWorkDirectory, initial.WorkDirectory);
+
+        var custom = _temp.Combine("archiver-temp");
+        var saved = await _client.SetWorkDirectoryAsync(custom);
+
+        Assert.Equal(custom, saved.WorkDirectory);
+        Assert.True(Directory.Exists(custom));
+        Assert.Equal(custom, (await _client.GetSettingsAsync()).WorkDirectory);
+
+        var reset = await _client.SetWorkDirectoryAsync(null);
+        Assert.Equal(initial.DefaultWorkDirectory, reset.WorkDirectory);
+        Assert.Equal(initial.DefaultWorkDirectory, (await _client.GetSettingsAsync()).WorkDirectory);
+    }
+
+    [Fact]
+    public async Task Work_directory_rejects_relative_paths()
+    {
+        await Assert.ThrowsAsync<ServiceException>(() => _client.SetWorkDirectoryAsync("relative-temp"));
     }
 }

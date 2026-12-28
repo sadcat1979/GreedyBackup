@@ -24,12 +24,13 @@ public sealed class RestoreOutcome
 /// </summary>
 public sealed class RestoreEngine
 {
+    private readonly Database _db;
     private readonly JobRepository _jobs;
     private readonly BackupPointRepository _points;
     private readonly StorageProviderFactory _storageFactory;
     private readonly IArchiver _archiver;
     private readonly string _sevenZipPath;
-    private readonly string _workDirectory;
+    private readonly string? _fixedWorkDirectory;
 
     public RestoreEngine(
         Database db,
@@ -38,12 +39,13 @@ public sealed class RestoreEngine
         string sevenZipPath,
         string? workDirectory = null)
     {
+        _db = db;
         _jobs = new JobRepository(db);
         _points = new BackupPointRepository(db);
         _storageFactory = storageFactory;
         _archiver = archiver;
         _sevenZipPath = sevenZipPath;
-        _workDirectory = workDirectory ?? AppPaths.WorkDirectory;
+        _fixedWorkDirectory = workDirectory;
     }
 
     public async Task<RestoreOutcome> RestoreAsync(
@@ -147,7 +149,7 @@ public sealed class RestoreEngine
 
         Report("Preparing", null, 0);
 
-        var workDir = Path.Combine(_workDirectory, "restore_" + Guid.NewGuid().ToString("N"));
+        var workDir = Path.Combine(ResolveWorkDirectory(), "restore_" + Guid.NewGuid().ToString("N"));
         try
         {
             var password = _storageFactory.GetArchivePassword(job.Id);
@@ -310,6 +312,9 @@ public sealed class RestoreEngine
             Warnings = warnings,
         };
     }
+
+    private string ResolveWorkDirectory()
+        => _fixedWorkDirectory ?? ServiceSettings.GetWorkDirectory(_db);
 
     /// <summary>File state of a backup point as of that moment (manifests applied along the chain).</summary>
     public ManifestState GetState(string jobId, string backupPointId)

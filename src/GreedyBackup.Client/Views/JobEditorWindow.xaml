@@ -67,6 +67,9 @@
                                            Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_Exclude]}" />
                                 <TextBox Height="64" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
                                          Text="{Binding ExcludeMasks, UpdateSourceTrigger=PropertyChanged}" />
+                                <Button HorizontalAlignment="Left" Margin="0,5,0,0"
+                                        Content="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_AddExcludeFolder]}"
+                                        Command="{Binding AddExcludeFolderCommand}" />
                                 <TextBlock Style="{StaticResource Caption}" Margin="0,3,0,0" TextWrapping="Wrap"
                                            Text="{Binding Source={x:Static loc:Loc.Instance}, Path=[Editor_ExcludeHint]}" />
                             </StackPanel>

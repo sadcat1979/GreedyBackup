@@ -17,15 +17,12 @@ using Serilog.Events;
 AppPaths.EnsureDirectories();
 
 var logBuffer = new LogBuffer();
+var fileLog = new ServiceFileLog();
 
 Log.Logger = new LoggerConfiguration()
     .MinimumLevel.Information()
     .Enrich.FromLogContext()
-    .WriteTo.File(
-        Path.Combine(AppPaths.LogsDirectory, "service-.log"),
-        rollingInterval: RollingInterval.Day,
-        retainedFileCountLimit: 14,
-        shared: true)
+    .WriteTo.Sink(fileLog)
     .WriteTo.Sink(logBuffer)
     .WriteTo.EventLog(
         "GreedyBackup",
@@ -49,6 +46,7 @@ try
     Log.Information("7-Zip binary: {Path}", sevenZipPath);
 
     builder.Services.AddSingleton<LogBuffer>(_ => logBuffer);
+    builder.Services.AddSingleton(fileLog);
     builder.Services.AddSingleton(_ =>
     {
         var db = new Database();
@@ -92,7 +90,8 @@ try
         sp.GetRequiredService<LogBuffer>(),
         sp.GetRequiredService<IArchiver>(),
         sp.GetRequiredService<RestoreManager>(),
-        sevenZipPath));
+        sevenZipPath,
+        sp.GetRequiredService<ServiceFileLog>()));
     builder.Services.AddSingleton<IBackupServiceApi>(sp => sp.GetRequiredService<BackupServiceApi>());
     builder.Services.AddSingleton(sp =>
     {

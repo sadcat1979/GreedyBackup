@@ -150,6 +150,9 @@ public sealed class JobRunnerIntegrationTests : IDisposable
         Assert.Equal(BackupType.Full, point.Type);
         Assert.Equal(2, point.FileCount);
         Assert.NotNull(point.ArchiveKey);
+        var expectedKey = $"Docs_{point.StartedUtc.ToLocalTime():yyyyMMdd-HHmmss}.7z";
+        Assert.Equal(expectedKey, point.ArchiveKey);
+        Assert.DoesNotContain('/', point.ArchiveKey);
         Assert.True(point.ArchiveSize > 0);
         Assert.Single(point.ArchiveParts);
 
@@ -163,6 +166,45 @@ public sealed class JobRunnerIntegrationTests : IDisposable
 
         Assert.Equal(JobRunState.Completed, statuses.Get(job.Id).State);
         Assert.Equal(100, statuses.Get(job.Id).ProgressPercent);
+    }
+
+    [Fact]
+    public void Archive_key_uses_job_name_and_local_start_time()
+    {
+        var started = new DateTimeOffset(2026, 12, 28, 6, 29, 35, TimeSpan.Zero);
+        var stamp = started.ToLocalTime().ToString("yyyyMMdd-HHmmss");
+
+        Assert.Equal($"НовоеЗадание1_{stamp}.7z", JobRunner.BuildArchiveKey("НовоеЗадание1", started, 0, 1));
+        Assert.Equal($"НовоеЗадание1_{stamp}.7z.002", JobRunner.BuildArchiveKey("НовоеЗадание1", started, 1, 2));
+        Assert.Equal($"НовоеЗадание1_{stamp}-2.7z", JobRunner.BuildArchiveKey("НовоеЗадание1", started, 0, 1, 2));
+        Assert.Equal($"A_B_{stamp}.7z", JobRunner.BuildArchiveKey("A B", started, 0, 1));
+    }
+
+    [Fact]
+    public async Task Configured_work_directory_is_used_for_the_archive()
+    {
+        if (_sevenZip is null) return;
+
+        var source = _temp.Combine("source");
+        Directory.CreateDirectory(source);
+        File.WriteAllText(Path.Combine(source, "a.txt"), "alpha");
+        var target = _temp.Combine("target");
+        var customWork = _temp.Combine("custom-archiver-temp");
+        ServiceSettings.SetWorkDirectory(_db, customWork);
+        var job = CreateJob(source, target);
+        var runner = new JobRunner(
+            _db,
+            new SnapshotManager(new StubSnapshotProvider { Factory = _ => new StubSnapshotSet() }),
+            new SevenZipArchiver(),
+            new StorageProviderFactory(new SecretStore(_db)),
+            new JobStatusRegistry(),
+            _sevenZip!);
+
+        var state = await runner.RunAsync(job.Id, CancellationToken.None);
+
+        Assert.Equal(JobRunState.Completed, state);
+        Assert.True(Directory.Exists(customWork), "Configured work directory must be created and used.");
+        Assert.Empty(Directory.GetFiles(customWork));
     }
 
     [Fact]

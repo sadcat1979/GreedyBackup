@@ -13,6 +13,7 @@ namespace GreedyBackup.Service;
 /// <summary>Implementation of the service RPC surface.</summary>
 public sealed class BackupServiceApi : IBackupServiceApi
 {
+    private readonly Database _db;
     private readonly JobRepository _jobs;
     private readonly StorageRepository _storages;
     private readonly BackupPointRepository _points;
@@ -21,6 +22,7 @@ public sealed class BackupServiceApi : IBackupServiceApi
     private readonly JobStatusRegistry _statuses;
     private readonly JobExecutor _executor;
     private readonly LogBuffer _logs;
+    private readonly ServiceFileLog? _fileLog;
     private readonly IArchiver _archiver;
     private readonly RestoreManager _restore;
     private readonly string _sevenZipPath;
@@ -34,8 +36,10 @@ public sealed class BackupServiceApi : IBackupServiceApi
         LogBuffer logs,
         IArchiver archiver,
         RestoreManager restore,
-        string sevenZipPath)
+        string sevenZipPath,
+        ServiceFileLog? fileLog = null)
     {
+        _db = db;
         _jobs = new JobRepository(db);
         _storages = new StorageRepository(db);
         _points = new BackupPointRepository(db);
@@ -44,6 +48,7 @@ public sealed class BackupServiceApi : IBackupServiceApi
         _statuses = statuses;
         _executor = executor;
         _logs = logs;
+        _fileLog = fileLog;
         _archiver = archiver;
         _restore = restore;
         _sevenZipPath = sevenZipPath;
@@ -181,6 +186,55 @@ public sealed class BackupServiceApi : IBackupServiceApi
         return Task.CompletedTask;
     }
 
+    public Task<ServiceSettingsDto> GetSettingsAsync(CancellationToken ct = default)
+        => Task.FromResult(CreateSettingsDto());
+
+    public Task<ServiceSettingsDto> SetWorkDirectoryAsync(string? workDirectory, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(workDirectory))
+        {
+            ServiceSettings.SetWorkDirectory(_db, null);
+            Log.Information("Work directory reset to default: {Path}", AppPaths.WorkDirectory);
+            return Task.FromResult(CreateSettingsDto());
+        }
+
+        string resolved;
+        try
+        {
+            var candidate = Environment.ExpandEnvironmentVariables(workDirectory.Trim());
+            if (!Path.IsPathFullyQualified(candidate))
+            {
+                throw new ServiceException("The temporary folder must be an absolute path.");
+            }
+            resolved = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate));
+            Directory.CreateDirectory(resolved);
+            var probe = Path.Combine(resolved, ".greedybackup-write-test-" + Guid.NewGuid().ToString("N"));
+            using (File.Create(probe))
+            {
+                // Create and immediately remove a probe file to confirm the service account can write here.
+            }
+            File.Delete(probe);
+        }
+        catch (ServiceException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            throw new ServiceException($"Cannot use temporary folder '{workDirectory}': {ex.Message}");
+        }
+
+        ServiceSettings.SetWorkDirectory(_db, resolved);
+        Log.Information("Work directory changed to {Path}", resolved);
+        return Task.FromResult(CreateSettingsDto());
+    }
+
+    private ServiceSettingsDto CreateSettingsDto() => new()
+    {
+        WorkDirectory = ServiceSettings.GetWorkDirectory(_db),
+        DefaultWorkDirectory = AppPaths.WorkDirectory,
+    };
+
     public Task StartJobAsync(string jobId, CancellationToken ct = default)
     {
         if (_jobs.Get(jobId) is null)
@@ -255,7 +309,9 @@ public sealed class BackupServiceApi : IBackupServiceApi
                 else
                 {
                     // Remote storage: download the first volume to a temporary file and test it there.
-                    var temp = Path.Combine(AppPaths.WorkDirectory, $"verify_{point.Id}.7z");
+                    var workDirectory = ServiceSettings.GetWorkDirectory(_db);
+                    Directory.CreateDirectory(workDirectory);
+                    var temp = Path.Combine(workDirectory, $"verify_{point.Id}.7z");
                     try
                     {
                         await storage.DownloadAsync(point.ArchiveKey, temp, null, ct).ConfigureAwait(false);
@@ -304,6 +360,8 @@ public sealed class BackupServiceApi : IBackupServiceApi
 
     public Task ClearLogsAsync(CancellationToken ct = default)
     {
+        // Close and delete the files first; if that fails the client still sees the old UI entries.
+        _fileLog?.Clear();
         _logs.Clear();
         return Task.CompletedTask;
     }
